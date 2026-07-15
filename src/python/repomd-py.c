@@ -520,6 +520,6 @@ static PyType_Slot Repomd_Type_slots[] = {
 PyType_Spec Repomd_Type_spec = {
     .name = "createrepo_c.Repomd",
     .basicsize = sizeof(_RepomdObject),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
     .slots = Repomd_Type_slots,
 };

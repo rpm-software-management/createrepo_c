@@ -26,7 +26,7 @@ extern PyType_Spec UpdateRecord_Type_spec;
 
 int UpdateRecordObject_Check(PyObject *o);
 
-PyObject *Object_FromUpdateRecord(cr_UpdateRecord *rec);
+PyObject *Object_FromUpdateRecord(PyObject *context, cr_UpdateRecord *rec);
 cr_UpdateRecord *UpdateRecord_FromPyObject(PyObject *o);
 
 #endif

@@ -26,6 +26,7 @@
 #include "exception-py.h"
 #include "contentstat-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 /*
  * Module functions
@@ -43,7 +44,7 @@ py_compression_suffix(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_detect_compression(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_detect_compression(PyObject *self, PyObject *args)
 {
     long type;
     char *filename;
@@ -54,7 +55,7 @@ py_detect_compression(G_GNUC_UNUSED PyObject *self, PyObject *args)
 
     type = cr_detect_compression(filename, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -84,13 +85,23 @@ typedef struct {
 
 static PyObject * py_close(_CrFileObject *self, void *nothing);
 
+int
+CrFileObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->CrFile_Type);
+}
+
 static int
 check_CrFileStatus(const _CrFileObject *self)
 {
     assert(self != NULL);
-    assert(CrFileObject_Check(self));
     if (self->f == NULL) {
-        PyErr_SetString(CrErr_Exception,
+        set_cr_error((PyObject *)self,
             "Improper createrepo_c CrFile object (Already closed file?).");
         return -1;
     }
@@ -137,9 +148,12 @@ crfile_init(_CrFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
         return -1;
     }
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return -1;
     if (py_stat == Py_None) {
         stat = NULL;
-    } else if (ContentStatObject_Check(py_stat)) {
+    } else if (PyObject_TypeCheck(py_stat, state->ContentStat_Type)) {
         stat = ContentStat_FromPyObject(py_stat);
     } else {
         PyErr_SetString(PyExc_TypeError, "Use ContentStat or None");
@@ -159,7 +173,7 @@ crfile_init(_CrFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     /* Init */
     self->f = cr_sopen(path, mode, comtype, stat, &err);
     if (err) {
-        nice_exception(&err, "CrFile %s init failed: ", path);
+        nice_exception((PyObject *)self, &err, "CrFile %s init failed: ", path);
         return -1;
     }
 
@@ -220,7 +234,7 @@ py_write(_CrFileObject *self, PyObject *args)
 
     cr_write(self->f, str, len, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -245,7 +259,7 @@ py_close(_CrFileObject *self, G_GNUC_UNUSED void *nothing)
     self->py_stat = NULL;
 
     if (tmp_err) {
-        nice_exception(&tmp_err, "Close error: ");
+        nice_exception((PyObject *)self, &tmp_err, "Close error: ");
         return NULL;
     }
 

@@ -115,9 +115,10 @@ createrepo_c_exec(PyObject *m)
     cr_module_state *state = get_cr_module_state(m);
 
     /* Exceptions */
-    if (!init_exceptions())
+    state->error = init_exceptions();
+    if (!state->error)
         return -1;
-    if (PyModule_AddObjectRef(m, "CreaterepoCError", CrErr_Exception) < 0)
+    if (PyModule_AddObjectRef(m, "CreaterepoCError", state->error) < 0)
         return -1;
 
     /* Types */

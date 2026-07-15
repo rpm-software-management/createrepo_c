@@ -78,7 +78,7 @@ extern PyType_Spec PkgIterator_Type_spec;
 
 int PkgIteratorObject_Check(PyObject *o);
 
-PyObject *Object_FromPkgIterator(cr_PkgIterator *iter);
+PyObject *Object_FromPkgIterator(PyObject *context, cr_PkgIterator *iter);
 cr_PkgIterator *PkgIterator_FromPyObject(PyObject *o);
 
 #endif

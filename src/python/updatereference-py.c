@@ -25,6 +25,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -32,7 +33,7 @@ typedef struct {
 } _UpdateReferenceObject;
 
 PyObject *
-Object_FromUpdateReference(cr_UpdateReference *ref)
+Object_FromUpdateReference(PyObject *context, cr_UpdateReference *ref)
 {
     PyObject *py_rec;
 
@@ -41,7 +42,10 @@ Object_FromUpdateReference(cr_UpdateReference *ref)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateReference_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateReference_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updatereference_free(((_UpdateReferenceObject *)py_rec)->reference);
@@ -60,13 +64,23 @@ UpdateReference_FromPyObject(PyObject *o)
     return ((_UpdateReferenceObject *)o)->reference;
 }
 
+int
+UpdateReferenceObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateReference_Type);
+}
+
 static int
 check_UpdateReferenceStatus(const _UpdateReferenceObject *self)
 {
     assert(self != NULL);
-    assert(UpdateReferenceObject_Check(self));
     if (self->reference == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateReference object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateReference object.");
         return -1;
     }
     return 0;
@@ -101,7 +115,7 @@ updatereference_init(_UpdateReferenceObject *self,
     /* Init */
     self->reference = cr_updatereference_new();
     if (self->reference == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateReference initialization failed");
+        set_cr_error((PyObject *)self, "UpdateReference initialization failed");
         return -1;
     }
 
@@ -140,7 +154,7 @@ copy_updatereference(_UpdateReferenceObject *self, G_GNUC_UNUSED void *nothing)
 {
     if (check_UpdateReferenceStatus(self))
         return NULL;
-    return Object_FromUpdateReference(cr_updatereference_copy(self->reference));
+    return Object_FromUpdateReference((PyObject *)self, cr_updatereference_copy(self->reference));
 }
 
 static struct PyMethodDef updatereference_methods[] = {

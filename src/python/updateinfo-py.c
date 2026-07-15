@@ -25,6 +25,7 @@
 #include "updaterecord-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -41,13 +42,23 @@ UpdateInfo_FromPyObject(PyObject *o)
     return ((_UpdateInfoObject *)o)->updateinfo;
 }
 
+int
+UpdateInfoObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateInfo_Type);
+}
+
     static int
 check_UpdateInfoStatus(const _UpdateInfoObject *self)
 {
     assert(self != NULL);
-    assert(UpdateInfoObject_Check(self));
     if (self->updateinfo == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateInfo object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateInfo object.");
         return -1;
     }
     return 0;
@@ -83,7 +94,7 @@ updateinfo_init(_UpdateInfoObject *self,
     /* Init */
     self->updateinfo = cr_updateinfo_new();
     if (self->updateinfo == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateInfo initialization failed");
+        set_cr_error((PyObject *)self, "UpdateInfo initialization failed");
         return -1;
     }
 
@@ -119,7 +130,10 @@ append(_UpdateInfoObject *self, PyObject *args)
     PyObject *record;
     cr_UpdateRecord *orig, *new;
 
-    if (!PyArg_ParseTuple(args, "O!:append", &UpdateRecord_Type, &record))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:append", state->UpdateRecord_Type, &record))
         return NULL;
     if (check_UpdateInfoStatus(self))
         return NULL;
@@ -141,7 +155,7 @@ xml_dump(_UpdateInfoObject *self, G_GNUC_UNUSED void *nothing)
     GError *tmp_err = NULL;
     char *xml = cr_xml_dump_updateinfo(self->updateinfo, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
     py_str = PyUnicodeOrNone_FromString(xml);
@@ -163,7 +177,7 @@ static struct PyMethodDef updateinfo_methods[] = {
  * @param       C object
  * @return      PyObject representation
  */
-typedef PyObject *(*ConversionFromFunc)(void *);
+typedef PyObject *(*ConversionFromFunc)(void *, PyObject *);
 
 /** Check an element from a list if has a valid format.
  * @param       a single list element
@@ -178,9 +192,9 @@ typedef int (*ConversionToCheckFunc)(PyObject *);
 typedef void *(*ConversionToFunc)(PyObject *, GStringChunk *);
 
 PyObject *
-PyObject_FromUpdateRecord(cr_UpdateRecord *rec)
+PyObject_FromUpdateRecord(cr_UpdateRecord *rec, PyObject *context)
 {
-    return Object_FromUpdateRecord(cr_updaterecord_copy(rec));
+    return Object_FromUpdateRecord(context, cr_updaterecord_copy(rec));
 }
 
 typedef struct {
@@ -215,7 +229,7 @@ get_list(_UpdateInfoObject *self, void *conv)
         return NULL;
 
     for (GSList *elem = glist; elem; elem = g_slist_next(elem)) {
-        PyObject *obj = convertor->f(elem->data);
+        PyObject *obj = convertor->f(elem->data, (PyObject *)self);
         if (!obj) continue;
         PyList_Append(list, obj);
         Py_DECREF(obj);

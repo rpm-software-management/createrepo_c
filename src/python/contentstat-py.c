@@ -24,6 +24,7 @@
 #include "contentstat-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -40,13 +41,23 @@ ContentStat_FromPyObject(PyObject *o)
     return ((_ContentStatObject *)o)->stat;
 }
 
+int
+ContentStatObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->ContentStat_Type);
+}
+
 static int
 check_ContentStatStatus(const _ContentStatObject *self)
 {
     assert(self != NULL);
-    assert(ContentStatObject_Check(self));
     if (self->stat == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c ContentStat object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c ContentStat object.");
         return -1;
     }
     return 0;
@@ -88,7 +99,7 @@ contentstat_init(_ContentStatObject *self,
     /* Init */
     self->stat = cr_contentstat_new(type, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, "ContentStat init failed: ");
+        nice_exception((PyObject *)self, &tmp_err, "ContentStat init failed: ");
         return -1;
     }
 

@@ -51,26 +51,53 @@ get_cr_module_state(PyObject *module)
 }
 
 static inline cr_module_state *
-get_cr_module_state_global(void)
+get_cr_module_state_from_object(PyObject *object)
 {
-    PyObject *name = PyUnicode_FromString("_createrepo_c");
-    if (!name)
+    /* PyType_GetModuleByDef is in the stable ABI only from Python 3.13. */
+    PyObject *mro = PyObject_GetAttrString((PyObject *)Py_TYPE(object), "__mro__");
+    if (!mro)
         return NULL;
-    PyObject *module = PyImport_GetModule(name);
-    Py_DECREF(name);
-    if (!module) {
-        PyErr_Clear();
-        name = PyUnicode_FromString("createrepo_c._createrepo_c");
-        if (!name)
-            return NULL;
-        module = PyImport_GetModule(name);
-        Py_DECREF(name);
-        if (!module)
-            return NULL;
+
+    if (!PyTuple_Check(mro)) {
+        Py_DECREF(mro);
+        PyErr_SetString(PyExc_TypeError, "Invalid type MRO");
+        return NULL;
     }
-    cr_module_state *state = get_cr_module_state(module);
-    Py_DECREF(module);
-    return state;
+    Py_ssize_t size = PyTuple_Size(mro);
+    for (Py_ssize_t i = 0; i < size; i++) {
+        PyObject *base = PyTuple_GetItem(mro, i);
+        if (!PyType_Check(base)) {
+            Py_DECREF(mro);
+            PyErr_SetString(PyExc_TypeError, "Invalid type in MRO");
+            return NULL;
+        }
+        PyTypeObject *type = (PyTypeObject *)base;
+        PyObject *module = PyType_GetModule(type);
+        if (!module) {
+            if (!PyErr_ExceptionMatches(PyExc_TypeError)) {
+                Py_DECREF(mro);
+                return NULL;
+            }
+            PyErr_Clear();
+            continue;
+        }
+        if (PyModule_GetDef(module) == &createrepo_c_module_def) {
+            cr_module_state *state = get_cr_module_state(module);
+            Py_DECREF(mro);
+            return state;
+        }
+    }
+    Py_DECREF(mro);
+    PyErr_SetString(PyExc_TypeError, "Object is not a createrepo_c extension type");
+    return NULL;
+}
+
+static inline cr_module_state *
+get_cr_module_state_from_context(PyObject *context)
+{
+    if (PyModule_Check(context))
+        return get_cr_module_state(context);
+    return get_cr_module_state_from_object(context);
 }
 
 #endif

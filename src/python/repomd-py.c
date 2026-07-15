@@ -25,6 +25,7 @@
 #include "repomdrecord-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -41,13 +42,23 @@ Repomd_FromPyObject(PyObject *o)
     return ((_RepomdObject *)o)->repomd;
 }
 
-    static int
+int
+RepomdObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->Repomd_Type);
+}
+
+static int
 check_RepomdStatus(const _RepomdObject *self)
 {
     assert(self != NULL);
-    assert(RepomdObject_Check(self));
     if (self->repomd == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c Repomd object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c Repomd object.");
         return -1;
     }
     return 0;
@@ -83,7 +94,7 @@ repomd_init(_RepomdObject *self,
     /* Init */
     self->repomd = cr_repomd_new();
     if (self->repomd == NULL) {
-        PyErr_SetString(CrErr_Exception, "Repomd initialization failed");
+        set_cr_error((PyObject *)self, "Repomd initialization failed");
         return -1;
     }
 
@@ -119,7 +130,10 @@ set_record(_RepomdObject *self, PyObject *args)
     PyObject *record;
     cr_RepomdRecord *orig, *new;
 
-    if (!PyArg_ParseTuple(args, "O!:set_record", &RepomdRecord_Type, &record))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:set_record", state->RepomdRecord_Type, &record))
         return NULL;
     if (check_RepomdStatus(self))
         return NULL;
@@ -251,7 +265,7 @@ xml_dump(_RepomdObject *self, G_GNUC_UNUSED void *nothing)
     GError *tmp_err = NULL;
     char *xml = cr_xml_dump_repomd(self->repomd, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
     py_str = PyUnicodeOrNone_FromString(xml);
@@ -322,9 +336,9 @@ CheckPyDistroTag(PyObject *dep)
 }
 
 PyObject *
-PyObject_FromRepomdRecord(cr_RepomdRecord *rec)
+PyObject_FromRepomdRecord(cr_RepomdRecord *rec, PyObject *context)
 {
-    return Object_FromRepomdRecord(cr_repomd_record_copy(rec));
+    return Object_FromRepomdRecord(context, cr_repomd_record_copy(rec));
 }
 
 typedef struct {
@@ -349,7 +363,7 @@ static ListConvertor list_convertors[] = {
       (ConversionToCheckFunc) CheckPyUnicode,
       (ConversionToFunc) PyObject_ToChunkedString },
     { offsetof(cr_Repomd, records),
-      (ConversionFromFunc) PyObject_FromRepomdRecord,
+      NULL,
       (ConversionToCheckFunc) NULL,
       (ConversionToFunc) NULL },
 };
@@ -383,7 +397,11 @@ get_list(_RepomdObject *self, void *conv)
         return NULL;
 
     for (GSList *elem = glist; elem; elem = g_slist_next(elem)) {
-        PyObject *obj = convertor->f(elem->data);
+        PyObject *obj;
+        if (convertor->f)
+            obj = convertor->f(elem->data);
+        else
+            obj = PyObject_FromRepomdRecord(elem->data, (PyObject *)self);
         if (!obj) {
             Py_DECREF(list);
             return NULL;

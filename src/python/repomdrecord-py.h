@@ -26,7 +26,7 @@ extern PyType_Spec RepomdRecord_Type_spec;
 
 int RepomdRecordObject_Check(PyObject *o);
 
-PyObject *Object_FromRepomdRecord(cr_RepomdRecord *rec);
+PyObject *Object_FromRepomdRecord(PyObject *context, cr_RepomdRecord *rec);
 cr_RepomdRecord *RepomdRecord_FromPyObject(PyObject *o);
 
 #endif

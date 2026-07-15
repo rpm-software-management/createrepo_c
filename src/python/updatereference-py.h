@@ -26,7 +26,7 @@ extern PyType_Spec UpdateReference_Type_spec;
 
 int UpdateReferenceObject_Check(PyObject *o);
 
-PyObject *Object_FromUpdateReference(cr_UpdateReference *rec);
+PyObject *Object_FromUpdateReference(PyObject *context, cr_UpdateReference *rec);
 cr_UpdateReference *UpdateReference_FromPyObject(PyObject *o);
 
 #endif

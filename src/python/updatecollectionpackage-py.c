@@ -25,6 +25,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -32,7 +33,7 @@ typedef struct {
 } _UpdateCollectionPackageObject;
 
 PyObject *
-Object_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *pkg)
+Object_FromUpdateCollectionPackage(PyObject *context, cr_UpdateCollectionPackage *pkg)
 {
     PyObject *py_rec;
 
@@ -41,7 +42,10 @@ Object_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *pkg)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateCollectionPackage_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateCollectionPackage_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updatecollectionpackage_free(((_UpdateCollectionPackageObject *)py_rec)->pkg);
@@ -60,13 +64,23 @@ UpdateCollectionPackage_FromPyObject(PyObject *o)
     return ((_UpdateCollectionPackageObject *)o)->pkg;
 }
 
+int
+UpdateCollectionPackageObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateCollectionPackage_Type);
+}
+
 static int
 check_UpdateCollectionPackageStatus(const _UpdateCollectionPackageObject *self)
 {
     assert(self != NULL);
-    assert(UpdateCollectionPackageObject_Check(self));
     if (self->pkg == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateCollectionPackage object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateCollectionPackage object.");
         return -1;
     }
     return 0;
@@ -101,7 +115,7 @@ updatecollectionpackage_init(_UpdateCollectionPackageObject *self,
     /* Init */
     self->pkg = cr_updatecollectionpackage_new();
     if (self->pkg == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateCollectionPackage initialization failed");
+        set_cr_error((PyObject *)self, "UpdateCollectionPackage initialization failed");
         return -1;
     }
 
@@ -137,7 +151,7 @@ copy_updatecollectionpackage(_UpdateCollectionPackageObject *self,
 {
     if (check_UpdateCollectionPackageStatus(self))
         return NULL;
-    return Object_FromUpdateCollectionPackage(cr_updatecollectionpackage_copy(self->pkg));
+    return Object_FromUpdateCollectionPackage((PyObject *)self, cr_updatecollectionpackage_copy(self->pkg));
 }
 
 static struct PyMethodDef updatecollectionpackage_methods[] = {

@@ -25,6 +25,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -32,7 +33,7 @@ typedef struct {
 } _UpdateCollectionModuleObject;
 
 PyObject *
-Object_FromUpdateCollectionModule(cr_UpdateCollectionModule *mod)
+Object_FromUpdateCollectionModule(PyObject *context, cr_UpdateCollectionModule *mod)
 {
     PyObject *py_rec;
 
@@ -41,7 +42,10 @@ Object_FromUpdateCollectionModule(cr_UpdateCollectionModule *mod)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateCollectionModule_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateCollectionModule_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updatecollectionmodule_free(((_UpdateCollectionModuleObject *)py_rec)->module);
@@ -60,13 +64,23 @@ UpdateCollectionModule_FromPyObject(PyObject *o)
     return ((_UpdateCollectionModuleObject *)o)->module;
 }
 
+int
+UpdateCollectionModuleObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateCollectionModule_Type);
+}
+
 static int
 check_UpdateCollectionModuleStatus(const _UpdateCollectionModuleObject *self)
 {
     assert(self != NULL);
-    assert(UpdateCollectionModuleObject_Check(self));
     if (self->module == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateCollectionModule object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateCollectionModule object.");
         return -1;
     }
     return 0;
@@ -101,7 +115,7 @@ updatecollectionmodule_init(_UpdateCollectionModuleObject *self,
     /* Init */
     self->module = cr_updatecollectionmodule_new();
     if (self->module == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateCollectionModule initialization failed");
+        set_cr_error((PyObject *)self, "UpdateCollectionModule initialization failed");
         return -1;
     }
 
@@ -137,7 +151,7 @@ copy_updatecollectionmodule(_UpdateCollectionModuleObject *self,
 {
     if (check_UpdateCollectionModuleStatus(self))
         return NULL;
-    return Object_FromUpdateCollectionModule(cr_updatecollectionmodule_copy(self->module));
+    return Object_FromUpdateCollectionModule((PyObject *)self, cr_updatecollectionmodule_copy(self->module));
 }
 
 static struct PyMethodDef updatecollectionmodule_methods[] = {

@@ -26,7 +26,7 @@ extern PyType_Spec UpdateCollectionPackage_Type_spec;
 
 int UpdateCollectionPackageObject_Check(PyObject *o);
 
-PyObject *Object_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *rec);
+PyObject *Object_FromUpdateCollectionPackage(PyObject *context, cr_UpdateCollectionPackage *rec);
 cr_UpdateCollectionPackage *UpdateCollectionPackage_FromPyObject(PyObject *o);
 
 #endif

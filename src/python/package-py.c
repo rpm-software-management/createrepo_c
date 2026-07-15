@@ -24,6 +24,7 @@
 #include "package-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -43,7 +44,7 @@ Package_FromPyObject(PyObject *o)
 }
 
 PyObject *
-Object_FromPackage(cr_Package *pkg, int free_on_destroy)
+Object_FromPackage(PyObject *context, cr_Package *pkg, int free_on_destroy)
 {
     PyObject *pypkg;
 
@@ -52,7 +53,10 @@ Object_FromPackage(cr_Package *pkg, int free_on_destroy)
         return NULL;
     }
 
-    pypkg = PyObject_CallObject((PyObject*)&Package_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    pypkg = PyObject_CallObject((PyObject *)state->Package_Type, NULL);
     if (!pypkg)
         return NULL;
     // XXX: Remove empty package in pypkg and replace it with pkg
@@ -68,7 +72,7 @@ PyObject *
 Object_FromPackage_WithParent(cr_Package *pkg, int free_on_destroy, PyObject *parent)
 {
     PyObject *pypkg;
-    pypkg = Object_FromPackage(pkg, free_on_destroy);
+    pypkg = Object_FromPackage(parent, pkg, free_on_destroy);
     if (pypkg) {
         ((_PackageObject *)pypkg)->parent = parent;
         Py_XINCREF(parent);
@@ -76,13 +80,23 @@ Object_FromPackage_WithParent(cr_Package *pkg, int free_on_destroy, PyObject *pa
     return pypkg;
 }
 
+int
+PackageObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->Package_Type);
+}
+
 static int
 check_PackageStatus(const _PackageObject *self)
 {
     assert(self != NULL);
-    assert(PackageObject_Check(self));
     if (self->package == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c Package object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c Package object.");
         return -1;
     }
     return 0;
@@ -126,7 +140,7 @@ package_init(_PackageObject *self, PyObject *args, PyObject *kwds)
 
     self->package = cr_package_new();
     if (self->package == NULL) {
-        PyErr_SetString(CrErr_Exception, "Package initialization failed");
+        set_cr_error((PyObject *)self, "Package initialization failed");
         return -1;
     }
     return 0;
@@ -223,7 +237,7 @@ copy_pkg(_PackageObject *self, G_GNUC_UNUSED void *nothing)
 {
     if (check_PackageStatus(self))
         return NULL;
-    return Object_FromPackage(cr_package_copy(self->package), 1);
+    return Object_FromPackage((PyObject *)self, cr_package_copy(self->package), 1);
 }
 
 static PyObject *
@@ -235,7 +249,7 @@ deepcopy_pkg(_PackageObject *self, PyObject *args)
         return NULL;
     if (check_PackageStatus(self))
         return NULL;
-    return Object_FromPackage(cr_package_copy(self->package), 1);
+    return Object_FromPackage((PyObject *)self, cr_package_copy(self->package), 1);
 }
 
 static struct PyMethodDef package_methods[] = {

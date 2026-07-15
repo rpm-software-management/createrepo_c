@@ -25,6 +25,7 @@
 #include "package-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -35,13 +36,23 @@ typedef struct {
 static PyObject *close_db(_SqliteObject *self, void *nothing);
 
 
+int
+SqliteObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->Sqlite_Type);
+}
+
 static int
 check_SqliteStatus(const _SqliteObject *self)
 {
     assert(self != NULL);
-    assert(SqliteObject_Check(self));
     if (self->db == NULL) {
-        PyErr_SetString(CrErr_Exception,
+        set_cr_error((PyObject *)self,
             "Improper createrepo_c Sqlite object (Already closed db?)");
         return -1;
     }
@@ -95,7 +106,7 @@ sqlite_init(_SqliteObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     /* Init */
     self->db = cr_db_open(path, db_type, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return -1;
     }
 
@@ -143,7 +154,10 @@ add_pkg(_SqliteObject *self, PyObject *args)
     PyObject *py_pkg;
     GError *err = NULL;
 
-    if (!PyArg_ParseTuple(args, "O!:add_pkg", &Package_Type, &py_pkg))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:add_pkg", state->Package_Type, &py_pkg))
         return NULL;
 
     if (check_SqliteStatus(self))
@@ -151,7 +165,7 @@ add_pkg(_SqliteObject *self, PyObject *args)
 
     cr_db_add_pkg(self->db, Package_FromPyObject(py_pkg), &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -176,7 +190,7 @@ dbinfo_update(_SqliteObject *self, PyObject *args)
 
     cr_db_dbinfo_update(self->db, checksum, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -196,7 +210,7 @@ close_db(_SqliteObject *self, G_GNUC_UNUSED void *nothing)
         cr_db_close(self->db, &err);
         self->db = NULL;
         if (err) {
-            nice_exception(&err, NULL);
+            nice_exception((PyObject *)self, &err, NULL);
             return NULL;
         }
     }

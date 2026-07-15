@@ -26,6 +26,7 @@
 #include "exception-py.h"
 #include "contentstat-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -35,13 +36,23 @@ typedef struct {
 
 static PyObject * xmlfile_close(_XmlFileObject *self, void *nothing);
 
+int
+XmlFileObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->XmlFile_Type);
+}
+
 static int
 check_XmlFileStatus(const _XmlFileObject *self)
 {
     assert(self != NULL);
-    assert(XmlFileObject_Check(self));
     if (self->xmlfile == NULL) {
-        PyErr_SetString(CrErr_Exception,
+        set_cr_error((PyObject *)self,
             "Improper createrepo_c XmlFile object (Already closed file?).");
         return -1;
     }
@@ -96,9 +107,12 @@ xmlfile_init(_XmlFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
         return -1;
     }
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return -1;
     if (py_stat == Py_None) {
         stat = NULL;
-    } else if (ContentStatObject_Check(py_stat)) {
+    } else if (PyObject_TypeCheck(py_stat, state->ContentStat_Type)) {
         stat = ContentStat_FromPyObject(py_stat);
     } else {
         PyErr_SetString(PyExc_TypeError, "Use ContentStat or None");
@@ -118,7 +132,7 @@ xmlfile_init(_XmlFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     /* Init */
     self->xmlfile = cr_xmlfile_sopen(path, type, comtype, stat, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return -1;
     }
 
@@ -185,7 +199,7 @@ set_num_of_pkgs(_XmlFileObject *self, PyObject *args)
 
     cr_xmlfile_set_num_of_pkgs(self->xmlfile, num, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -202,7 +216,10 @@ add_pkg(_XmlFileObject *self, PyObject *args)
     PyObject *py_pkg;
     GError *err = NULL;
 
-    if (!PyArg_ParseTuple(args, "O!:add_pkg", &Package_Type, &py_pkg))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:add_pkg", state->Package_Type, &py_pkg))
         return NULL;
 
     if (check_XmlFileStatus(self))
@@ -210,7 +227,7 @@ add_pkg(_XmlFileObject *self, PyObject *args)
 
     cr_xmlfile_add_pkg(self->xmlfile, Package_FromPyObject(py_pkg), &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -235,7 +252,7 @@ add_chunk(_XmlFileObject *self, PyObject *args)
 
     cr_xmlfile_add_chunk(self->xmlfile, chunk, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -260,7 +277,7 @@ xmlfile_close(_XmlFileObject *self, G_GNUC_UNUSED void *nothing)
     self->py_stat = NULL;
 
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 

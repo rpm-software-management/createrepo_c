@@ -26,6 +26,7 @@
 #include "package-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 /* TODO:
  * keys() and records() method (same method - alias only)
@@ -36,11 +37,21 @@ typedef struct {
     cr_Metadata *md;
 } _MetadataObject;
 
+int
+MetadataObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->Metadata_Type);
+}
+
 static int
 check_MetadataStatus(const _MetadataObject *self)
 {
     assert(self != NULL);
-    assert(MetadataObject_Check(self));
     if (self->md == NULL) {
         PyErr_SetString(PyExc_TypeError, "Improper createrepo_c Metadata object.");
         return -1;
@@ -94,7 +105,7 @@ metadata_init(_MetadataObject *self, PyObject *args, PyObject *kwds)
     self->md = cr_metadata_new(key, use_single_chunk, pkglist);
     g_slist_free_full(pkglist, g_free);
     if (self->md == NULL) {
-        PyErr_SetString(CrErr_Exception, "Metadata initialization failed");
+        set_cr_error((PyObject *)self, "Metadata initialization failed");
         return -1;
     }
     return 0;
@@ -145,14 +156,17 @@ load_xml(_MetadataObject *self, PyObject *args)
     PyObject *ml;
     GError *tmp_err = NULL;
 
-    if (!PyArg_ParseTuple(args, "O!:load_xml", &MetadataLocation_Type, &ml))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:load_xml", state->MetadataLocation_Type, &ml))
         return NULL;
 
     if (check_MetadataStatus(self))
         return NULL;
 
     if (cr_metadata_load_xml(self->md, MetadataLocation_FromPyObject(ml), &tmp_err) != CRE_OK) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -177,7 +191,7 @@ locate_and_load_xml(_MetadataObject *self, PyObject *args)
 
     cr_metadata_locate_and_load_xml(self->md, path, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
     Py_RETURN_NONE;
@@ -329,7 +343,7 @@ metadata_dupaction(_MetadataObject *self, PyObject *args)
 
     res = cr_metadata_set_dupaction(self->md, dupaction);
     if (!res) {
-        PyErr_SetString(CrErr_Exception, "Cannot set specified action");
+        set_cr_error((PyObject *)self, "Cannot set specified action");
         return NULL;
     }
 

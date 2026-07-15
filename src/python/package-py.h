@@ -26,7 +26,7 @@ extern PyType_Spec Package_Type_spec;
 
 int PackageObject_Check(PyObject *o);
 
-PyObject *Object_FromPackage(cr_Package *pkg, int free_on_destroy);
+PyObject *Object_FromPackage(PyObject *context, cr_Package *pkg, int free_on_destroy);
 cr_Package *Package_FromPyObject(PyObject *o);
 PyObject * Object_FromPackage_WithParent(cr_Package *pkg, int free_on_destroy, PyObject *parent);
 

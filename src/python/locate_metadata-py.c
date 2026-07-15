@@ -24,6 +24,7 @@
 #include "locate_metadata-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -40,13 +41,23 @@ MetadataLocation_FromPyObject(PyObject *o)
     return ((_MetadataLocationObject *) o)->ml;
 }
 
+int
+MetadataLocationObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->MetadataLocation_Type);
+}
+
 static int
 check_MetadataLocationStatus(const _MetadataLocationObject *self)
 {
     assert(self != NULL);
-    assert(MetadataLocationObject_Check(self));
     if (self->ml == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c MetadataLocation object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c MetadataLocation object.");
         return -1;
     }
     return 0;
@@ -93,7 +104,7 @@ metadatalocation_init(_MetadataLocationObject *self,
     self->ml = cr_locate_metadata(repopath, PyObject_IsTrue(py_ignore_db), &tmp_err);
     if (tmp_err) {
         g_clear_pointer(&(self->ml), cr_metadatalocation_free);
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return -1;
     }
     return 0;

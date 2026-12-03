@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: createrepo_c
+Version: @VERSION@
+Summary: C implementation of createrepo
+Project-URL: Homepage, https://github.com/rpm-software-management/createrepo_c
+Author: RPM Software Management
+Author-email: rpm-ecosystem@lists.rpm.org
+License-Expression: GPL-2.0-or-later
+Description: C implementation of createrepo

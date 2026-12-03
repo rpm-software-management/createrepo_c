@@ -75,10 +75,8 @@ ELSE ()
     INSTALL(TARGETS _createrepo_c LIBRARY DESTINATION ${PYTHON_INSTALL_DIR}/createrepo_c)
 
     # Install dist-info metadata so distro packaging tools can discover this package
-    SET(_DIST_INFO_DIR "${PYTHON_INSTALL_DIR}/createrepo_c-${VERSION}.dist-info")
-    INSTALL(CODE "
-        file(MAKE_DIRECTORY \$ENV{DESTDIR}/${_DIST_INFO_DIR})
-        file(WRITE \$ENV{DESTDIR}/${_DIST_INFO_DIR}/METADATA \"Metadata-Version: 2.1\\nName: createrepo_c\\nVersion: ${VERSION}\\n\")
-        file(WRITE \$ENV{DESTDIR}/${_DIST_INFO_DIR}/INSTALLER \"cmake\\n\")
-    ")
+    SET(_DIST_INFO_DIR "createrepo_c-${VERSION}.dist-info")
+    CONFIGURE_FILE(METADATA.in METADATA @ONLY)
+    INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/METADATA
+            DESTINATION ${PYTHON_INSTALL_DIR}/${_DIST_INFO_DIR})
 ENDIF ()

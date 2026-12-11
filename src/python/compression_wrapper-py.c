@@ -17,7 +17,6 @@
  * USA.
  */
 
-#define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <assert.h>
 #include <stddef.h>
@@ -222,17 +221,19 @@ PyDoc_STRVAR(write__doc__,
 static PyObject *
 py_write(_CrFileObject *self, PyObject *args)
 {
-    char *str;
-    Py_ssize_t len;
+    Py_buffer data;
     GError *tmp_err = NULL;
 
-    if (!PyArg_ParseTuple(args, "s#:set_num_of_pkgs", &str, &len))
+    if (!PyArg_ParseTuple(args, "s*:write", &data))
         return NULL;
 
-    if (check_CrFileStatus(self))
+    if (check_CrFileStatus(self)) {
+        PyBuffer_Release(&data);
         return NULL;
+    }
 
-    cr_write(self->f, str, len, &tmp_err);
+    cr_write(self->f, data.buf, data.len, &tmp_err);
+    PyBuffer_Release(&data);
     if (tmp_err) {
         nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;

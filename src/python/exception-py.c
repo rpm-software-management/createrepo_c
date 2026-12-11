@@ -21,24 +21,27 @@
 #include <glib.h>
 #include <glib/gprintf.h>
 #include "exception-py.h"
+#include "modulestate.h"
 
-PyObject *CrErr_Exception = NULL;
-
-int
-init_exceptions()
+PyObject *
+init_exceptions(void)
 {
-    CrErr_Exception = PyErr_NewExceptionWithDoc("createrepo_c.CreaterepoCError",
+    return PyErr_NewExceptionWithDoc("createrepo_c.CreaterepoCError",
                             "Createrepo_c library exception", NULL, NULL);
-
-    if (!CrErr_Exception)
-        return 0;
-    Py_INCREF(CrErr_Exception);
-
-    return 1;
 }
 
 void
-nice_exception(GError **err, const char *format, ...)
+set_cr_error(PyObject *context, const char *message)
+{
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (state && state->error)
+        PyErr_SetString(state->error, message);
+    else if (!PyErr_Occurred())
+        PyErr_SetString(PyExc_RuntimeError, "createrepo_c module state is unavailable");
+}
+
+void
+nice_exception(PyObject *context, GError **err, const char *format, ...)
 {
     int ret;
     va_list vl;
@@ -82,13 +85,16 @@ nice_exception(GError **err, const char *format, ...)
             exception = PyExc_ValueError;
             break;
         default:
-            exception = CrErr_Exception;
+            exception = NULL;
     }
 
     g_clear_error(err);
 
     // Set exception
-    PyErr_SetString(exception, message);
+    if (exception)
+        PyErr_SetString(exception, message);
+    else
+        set_cr_error(context, message);
 
     g_free(message);
 }

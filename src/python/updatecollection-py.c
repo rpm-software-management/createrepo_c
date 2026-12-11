@@ -27,6 +27,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -34,7 +35,7 @@ typedef struct {
 } _UpdateCollectionObject;
 
 PyObject *
-Object_FromUpdateCollection(cr_UpdateCollection *rec)
+Object_FromUpdateCollection(PyObject *context, cr_UpdateCollection *rec)
 {
     PyObject *py_rec;
 
@@ -43,7 +44,10 @@ Object_FromUpdateCollection(cr_UpdateCollection *rec)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateCollection_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateCollection_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updatecollection_free(((_UpdateCollectionObject *)py_rec)->collection);
@@ -62,13 +66,23 @@ UpdateCollection_FromPyObject(PyObject *o)
     return ((_UpdateCollectionObject *)o)->collection;
 }
 
+int
+UpdateCollectionObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateCollection_Type);
+}
+
 static int
 check_UpdateCollectionStatus(const _UpdateCollectionObject *self)
 {
     assert(self != NULL);
-    assert(UpdateCollectionObject_Check(self));
     if (self->collection == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateCollection object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateCollection object.");
         return -1;
     }
     return 0;
@@ -81,7 +95,7 @@ updatecollection_new(PyTypeObject *type,
                      G_GNUC_UNUSED PyObject *args,
                      G_GNUC_UNUSED PyObject *kwds)
 {
-    _UpdateCollectionObject *self = (_UpdateCollectionObject *)type->tp_alloc(type, 0);
+    _UpdateCollectionObject *self = (_UpdateCollectionObject *)PyType_GenericAlloc(type, 0);
     if (self) {
         self->collection = NULL;
     }
@@ -103,20 +117,30 @@ updatecollection_init(_UpdateCollectionObject *self,
     /* Init */
     self->collection = cr_updatecollection_new();
     if (self->collection == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateCollection initialization failed");
+        set_cr_error((PyObject *)self, "UpdateCollection initialization failed");
         return -1;
     }
 
     return 0;
 }
 
+static int
+updatecollection_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 updatecollection_dealloc(_UpdateCollectionObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->collection)
         cr_updatecollection_free(self->collection);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -137,7 +161,10 @@ append(_UpdateCollectionObject *self, PyObject *args)
     PyObject *pkg;
     cr_UpdateCollectionPackage *orig, *new;
 
-    if (!PyArg_ParseTuple(args, "O!:append", &UpdateCollectionPackage_Type,
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:append", state->UpdateCollectionPackage_Type,
                           &pkg))
         return NULL;
     if (check_UpdateCollectionStatus(self))
@@ -160,7 +187,7 @@ copy_updatecollection(_UpdateCollectionObject *self,
 {
     if (check_UpdateCollectionStatus(self))
         return NULL;
-    return Object_FromUpdateCollection(cr_updatecollection_copy(self->collection));
+    return Object_FromUpdateCollection((PyObject *)self, cr_updatecollection_copy(self->collection));
 }
 
 static struct PyMethodDef updatecollection_methods[] = {
@@ -177,7 +204,7 @@ static struct PyMethodDef updatecollection_methods[] = {
  * @param       C object
  * @return      PyObject representation
  */
-typedef PyObject *(*ConversionFromFunc)(void *);
+typedef PyObject *(*ConversionFromFunc)(void *, PyObject *);
 
 /** Check an element from a list if has a valid format.
  * @param       a single list element
@@ -192,16 +219,16 @@ typedef int (*ConversionToCheckFunc)(PyObject *);
 typedef void *(*ConversionToFunc)(PyObject *, GStringChunk *);
 
 PyObject *
-PyObject_FromUpdateCollectionModule(cr_UpdateCollectionModule *module)
+PyObject_FromUpdateCollectionModule(cr_UpdateCollectionModule *module, PyObject *context)
 {
-    return Object_FromUpdateCollectionModule(
+    return Object_FromUpdateCollectionModule(context,
                         cr_updatecollectionmodule_copy(module));
 }
 
 PyObject *
-PyObject_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *pkg)
+PyObject_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *pkg, PyObject *context)
 {
-    return Object_FromUpdateCollectionPackage(
+    return Object_FromUpdateCollectionPackage(context,
                         cr_updatecollectionpackage_copy(pkg));
 }
 
@@ -251,7 +278,7 @@ get_list(_UpdateCollectionObject *self, void *conv)
         return NULL;
 
     for (GSList *elem = glist; elem; elem = g_slist_next(elem)) {
-        PyObject *obj = convertor->f(elem->data);
+        PyObject *obj = convertor->f(elem->data, (PyObject *)self);
         if (!obj) continue;
         PyList_Append(list, obj);
         Py_DECREF(obj);
@@ -272,7 +299,7 @@ get_module(_UpdateCollectionObject *self, void *member_offset)
     if (module == NULL)
         Py_RETURN_NONE;
 
-    PyObject *py_module = PyObject_FromUpdateCollectionModule(module);
+    PyObject *py_module = PyObject_FromUpdateCollectionModule(module, (PyObject *)self);
 
     return py_module;
 }
@@ -299,7 +326,10 @@ set_module(_UpdateCollectionObject *self, PyObject *value, void *member_offset)
 
     if (check_UpdateCollectionStatus(self))
         return -1;
-    if (!UpdateCollectionModuleObject_Check(value) && value != Py_None) {
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return -1;
+    if (value != Py_None && !PyObject_TypeCheck(value, state->UpdateCollectionModule_Type)) {
         PyErr_SetString(PyExc_TypeError, "Module or None expected!");
         return -1;
     }
@@ -326,17 +356,22 @@ static PyGetSetDef updatecollection_getsetters[] = {
 
 /* Object */
 
-PyTypeObject UpdateCollection_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.UpdateCollection",
-    .tp_basicsize = sizeof(_UpdateCollectionObject),
-    .tp_dealloc = (destructor) updatecollection_dealloc,
-    .tp_repr = (reprfunc) updatecollection_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = updatecollection_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = updatecollection_methods,
-    .tp_getset = updatecollection_getsetters,
-    .tp_init = (initproc) updatecollection_init,
-    .tp_new = updatecollection_new,
+static PyType_Slot UpdateCollection_Type_slots[] = {
+    {Py_tp_traverse, updatecollection_traverse},
+    {Py_tp_dealloc, (destructor) updatecollection_dealloc},
+    {Py_tp_repr, (reprfunc) updatecollection_repr},
+    {Py_tp_doc, (void *) updatecollection_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, updatecollection_methods},
+    {Py_tp_getset, updatecollection_getsetters},
+    {Py_tp_init, (initproc) updatecollection_init},
+    {Py_tp_new, updatecollection_new},
+    {0, NULL}
+};
+
+PyType_Spec UpdateCollection_Type_spec = {
+    .name = "createrepo_c.UpdateCollection",
+    .basicsize = sizeof(_UpdateCollectionObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = UpdateCollection_Type_slots,
 };

@@ -24,6 +24,7 @@
 #include "contentstat-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -40,13 +41,23 @@ ContentStat_FromPyObject(PyObject *o)
     return ((_ContentStatObject *)o)->stat;
 }
 
+int
+ContentStatObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->ContentStat_Type);
+}
+
 static int
 check_ContentStatStatus(const _ContentStatObject *self)
 {
     assert(self != NULL);
-    assert(ContentStatObject_Check(self));
     if (self->stat == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c ContentStat object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c ContentStat object.");
         return -1;
     }
     return 0;
@@ -59,7 +70,7 @@ contentstat_new(PyTypeObject *type,
                 G_GNUC_UNUSED PyObject *args,
                 G_GNUC_UNUSED PyObject *kwds)
 {
-    _ContentStatObject *self = (_ContentStatObject *)type->tp_alloc(type, 0);
+    _ContentStatObject *self = (_ContentStatObject *)PyType_GenericAlloc(type, 0);
     if (self)
         self->stat = NULL;
     return (PyObject *)self;
@@ -88,20 +99,30 @@ contentstat_init(_ContentStatObject *self,
     /* Init */
     self->stat = cr_contentstat_new(type, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, "ContentStat init failed: ");
+        nice_exception((PyObject *)self, &tmp_err, "ContentStat init failed: ");
         return -1;
     }
 
     return 0;
 }
 
+static int
+contentstat_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 contentstat_dealloc(_ContentStatObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->stat)
         cr_contentstat_free(self->stat, NULL);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -218,16 +239,21 @@ static PyGetSetDef contentstat_getsetters[] = {
 
 /* Object */
 
-PyTypeObject ContentStat_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.ContentStat",
-    .tp_basicsize = sizeof(_ContentStatObject),
-    .tp_dealloc = (destructor) contentstat_dealloc,
-    .tp_repr = (reprfunc) contentstat_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = contentstat_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_getset = contentstat_getsetters,
-    .tp_init = (initproc) contentstat_init,
-    .tp_new = contentstat_new,
+static PyType_Slot ContentStat_Type_slots[] = {
+    {Py_tp_traverse, contentstat_traverse},
+    {Py_tp_dealloc, (destructor) contentstat_dealloc},
+    {Py_tp_repr, (reprfunc) contentstat_repr},
+    {Py_tp_doc, (void *) contentstat_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_getset, contentstat_getsetters},
+    {Py_tp_init, (initproc) contentstat_init},
+    {Py_tp_new, contentstat_new},
+    {0, NULL}
+};
+
+PyType_Spec ContentStat_Type_spec = {
+    .name = "createrepo_c.ContentStat",
+    .basicsize = sizeof(_ContentStatObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = ContentStat_Type_slots,
 };

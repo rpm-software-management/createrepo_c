@@ -25,6 +25,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -32,7 +33,7 @@ typedef struct {
 } _UpdateCollectionPackageObject;
 
 PyObject *
-Object_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *pkg)
+Object_FromUpdateCollectionPackage(PyObject *context, cr_UpdateCollectionPackage *pkg)
 {
     PyObject *py_rec;
 
@@ -41,7 +42,10 @@ Object_FromUpdateCollectionPackage(cr_UpdateCollectionPackage *pkg)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateCollectionPackage_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateCollectionPackage_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updatecollectionpackage_free(((_UpdateCollectionPackageObject *)py_rec)->pkg);
@@ -60,13 +64,23 @@ UpdateCollectionPackage_FromPyObject(PyObject *o)
     return ((_UpdateCollectionPackageObject *)o)->pkg;
 }
 
+int
+UpdateCollectionPackageObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateCollectionPackage_Type);
+}
+
 static int
 check_UpdateCollectionPackageStatus(const _UpdateCollectionPackageObject *self)
 {
     assert(self != NULL);
-    assert(UpdateCollectionPackageObject_Check(self));
     if (self->pkg == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateCollectionPackage object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateCollectionPackage object.");
         return -1;
     }
     return 0;
@@ -79,7 +93,7 @@ updatecollectionpackage_new(PyTypeObject *type,
                             G_GNUC_UNUSED PyObject *args,
                             G_GNUC_UNUSED PyObject *kwds)
 {
-    _UpdateCollectionPackageObject *self = (_UpdateCollectionPackageObject *)type->tp_alloc(type, 0);
+    _UpdateCollectionPackageObject *self = (_UpdateCollectionPackageObject *)PyType_GenericAlloc(type, 0);
     if (self) {
         self->pkg = NULL;
     }
@@ -101,20 +115,30 @@ updatecollectionpackage_init(_UpdateCollectionPackageObject *self,
     /* Init */
     self->pkg = cr_updatecollectionpackage_new();
     if (self->pkg == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateCollectionPackage initialization failed");
+        set_cr_error((PyObject *)self, "UpdateCollectionPackage initialization failed");
         return -1;
     }
 
     return 0;
 }
 
+static int
+updatecollectionpackage_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 updatecollectionpackage_dealloc(_UpdateCollectionPackageObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->pkg)
         cr_updatecollectionpackage_free(self->pkg);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -135,7 +159,7 @@ copy_updatecollectionpackage(_UpdateCollectionPackageObject *self,
 {
     if (check_UpdateCollectionPackageStatus(self))
         return NULL;
-    return Object_FromUpdateCollectionPackage(cr_updatecollectionpackage_copy(self->pkg));
+    return Object_FromUpdateCollectionPackage((PyObject *)self, cr_updatecollectionpackage_copy(self->pkg));
 }
 
 static struct PyMethodDef updatecollectionpackage_methods[] = {
@@ -234,17 +258,22 @@ static PyGetSetDef updatecollectionpackage_getsetters[] = {
 
 /* Object */
 
-PyTypeObject UpdateCollectionPackage_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.UpdateCollectionPackage",
-    .tp_basicsize = sizeof(_UpdateCollectionPackageObject),
-    .tp_dealloc = (destructor) updatecollectionpackage_dealloc,
-    .tp_repr = (reprfunc) updatecollectionpackage_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = updatecollectionpackage_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = updatecollectionpackage_methods,
-    .tp_getset = updatecollectionpackage_getsetters,
-    .tp_init = (initproc) updatecollectionpackage_init,
-    .tp_new = updatecollectionpackage_new,
+static PyType_Slot UpdateCollectionPackage_Type_slots[] = {
+    {Py_tp_traverse, updatecollectionpackage_traverse},
+    {Py_tp_dealloc, (destructor) updatecollectionpackage_dealloc},
+    {Py_tp_repr, (reprfunc) updatecollectionpackage_repr},
+    {Py_tp_doc, (void *) updatecollectionpackage_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, updatecollectionpackage_methods},
+    {Py_tp_getset, updatecollectionpackage_getsetters},
+    {Py_tp_init, (initproc) updatecollectionpackage_init},
+    {Py_tp_new, updatecollectionpackage_new},
+    {0, NULL}
+};
+
+PyType_Spec UpdateCollectionPackage_Type_spec = {
+    .name = "createrepo_c.UpdateCollectionPackage",
+    .basicsize = sizeof(_UpdateCollectionPackageObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = UpdateCollectionPackage_Type_slots,
 };

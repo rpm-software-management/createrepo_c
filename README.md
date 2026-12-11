@@ -109,27 +109,28 @@ Without git revision specified HEAD is used.
 
 ## Build Python package
 
-To create a binary "wheel" distribution, use:
+Install the native build dependencies listed above and the Python `build` package.
+To create a binary wheel and a source distribution, run:
 
-    python setup.py bdist_wheel
+    python -m build
 
-To create a source distribution, use:
+To build either distribution separately, use `python -m build --wheel` or
+`python -m build --sdist`. Installing a source distribution requires the native
+build dependencies because it compiles the code during installation.
 
-    python setup.py sdist
+Wheels use the Python stable ABI and support GIL-enabled CPython 3.11 and
+later. A wheel is specific to its platform and architecture. Plain CMake and
+RPM builds use an extension built for the selected Python interpreter.
 
-Installing source distributions require the installer of the package to have all of the build dependencies installed on their system, since they compile the code during installation. Binary distributions are pre-compiled, but they are likely not portable between substantially different systems, e.g. Fedora and Ubuntu.
+To install a distribution, use:
 
-Note: if you are building a bdist or installing the sdist on a system with an older version of Pip, you may need to install the ```scikit-build``` Python package first.
+    python -m pip install dist/*.whl
 
-To install either of these packages, use:
+To create an editable install of createrepo_c, use:
 
-    pip install dist/{{ package name }}
+    python -m pip install -e .
 
-To create an "editable" install of createrepo_c, use:
-
-    python setup.py develop
-
-Note: To recompile the libraries and binaries, you muse re-run this command.
+Re-run the editable install command after changing the native code.
 
 
 ## Build RPM package

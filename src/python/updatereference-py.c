@@ -25,6 +25,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -32,7 +33,7 @@ typedef struct {
 } _UpdateReferenceObject;
 
 PyObject *
-Object_FromUpdateReference(cr_UpdateReference *ref)
+Object_FromUpdateReference(PyObject *context, cr_UpdateReference *ref)
 {
     PyObject *py_rec;
 
@@ -41,7 +42,10 @@ Object_FromUpdateReference(cr_UpdateReference *ref)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateReference_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateReference_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updatereference_free(((_UpdateReferenceObject *)py_rec)->reference);
@@ -60,13 +64,23 @@ UpdateReference_FromPyObject(PyObject *o)
     return ((_UpdateReferenceObject *)o)->reference;
 }
 
+int
+UpdateReferenceObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->UpdateReference_Type);
+}
+
 static int
 check_UpdateReferenceStatus(const _UpdateReferenceObject *self)
 {
     assert(self != NULL);
-    assert(UpdateReferenceObject_Check(self));
     if (self->reference == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateReference object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateReference object.");
         return -1;
     }
     return 0;
@@ -79,7 +93,7 @@ updatereference_new(PyTypeObject *type,
                     G_GNUC_UNUSED PyObject *args,
                     G_GNUC_UNUSED PyObject *kwds)
 {
-    _UpdateReferenceObject *self = (_UpdateReferenceObject *)type->tp_alloc(type, 0);
+    _UpdateReferenceObject *self = (_UpdateReferenceObject *)PyType_GenericAlloc(type, 0);
     if (self) {
         self->reference = NULL;
     }
@@ -101,20 +115,30 @@ updatereference_init(_UpdateReferenceObject *self,
     /* Init */
     self->reference = cr_updatereference_new();
     if (self->reference == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateReference initialization failed");
+        set_cr_error((PyObject *)self, "UpdateReference initialization failed");
         return -1;
     }
 
     return 0;
 }
 
+static int
+updatereference_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 updatereference_dealloc(_UpdateReferenceObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->reference)
         cr_updatereference_free(self->reference);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -138,7 +162,7 @@ copy_updatereference(_UpdateReferenceObject *self, G_GNUC_UNUSED void *nothing)
 {
     if (check_UpdateReferenceStatus(self))
         return NULL;
-    return Object_FromUpdateReference(cr_updatereference_copy(self->reference));
+    return Object_FromUpdateReference((PyObject *)self, cr_updatereference_copy(self->reference));
 }
 
 static struct PyMethodDef updatereference_methods[] = {
@@ -193,17 +217,22 @@ static PyGetSetDef updatereference_getsetters[] = {
 
 /* Object */
 
-PyTypeObject UpdateReference_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.UpdateReference",
-    .tp_basicsize = sizeof(_UpdateReferenceObject),
-    .tp_dealloc = (destructor) updatereference_dealloc,
-    .tp_repr = (reprfunc) updatereference_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = updatereference_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = updatereference_methods,
-    .tp_getset = updatereference_getsetters,
-    .tp_init = (initproc) updatereference_init,
-    .tp_new = updatereference_new,
+static PyType_Slot UpdateReference_Type_slots[] = {
+    {Py_tp_traverse, updatereference_traverse},
+    {Py_tp_dealloc, (destructor) updatereference_dealloc},
+    {Py_tp_repr, (reprfunc) updatereference_repr},
+    {Py_tp_doc, (void *) updatereference_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, updatereference_methods},
+    {Py_tp_getset, updatereference_getsetters},
+    {Py_tp_init, (initproc) updatereference_init},
+    {Py_tp_new, updatereference_new},
+    {0, NULL}
+};
+
+PyType_Spec UpdateReference_Type_spec = {
+    .name = "createrepo_c.UpdateReference",
+    .basicsize = sizeof(_UpdateReferenceObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = UpdateReference_Type_slots,
 };

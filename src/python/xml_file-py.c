@@ -26,6 +26,7 @@
 #include "exception-py.h"
 #include "contentstat-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -35,13 +36,23 @@ typedef struct {
 
 static PyObject * xmlfile_close(_XmlFileObject *self, void *nothing);
 
+int
+XmlFileObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->XmlFile_Type);
+}
+
 static int
 check_XmlFileStatus(const _XmlFileObject *self)
 {
     assert(self != NULL);
-    assert(XmlFileObject_Check(self));
     if (self->xmlfile == NULL) {
-        PyErr_SetString(CrErr_Exception,
+        set_cr_error((PyObject *)self,
             "Improper createrepo_c XmlFile object (Already closed file?).");
         return -1;
     }
@@ -55,7 +66,7 @@ xmlfile_new(PyTypeObject *type,
             G_GNUC_UNUSED PyObject *args,
             G_GNUC_UNUSED PyObject *kwds)
 {
-    _XmlFileObject *self = (_XmlFileObject *)type->tp_alloc(type, 0);
+    _XmlFileObject *self = (_XmlFileObject *)PyType_GenericAlloc(type, 0);
     if (self) {
         self->xmlfile = NULL;
         self->py_stat = NULL;
@@ -96,9 +107,12 @@ xmlfile_init(_XmlFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
         return -1;
     }
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return -1;
     if (py_stat == Py_None) {
         stat = NULL;
-    } else if (ContentStatObject_Check(py_stat)) {
+    } else if (PyObject_TypeCheck(py_stat, state->ContentStat_Type)) {
         stat = ContentStat_FromPyObject(py_stat);
     } else {
         PyErr_SetString(PyExc_TypeError, "Use ContentStat or None");
@@ -118,7 +132,7 @@ xmlfile_init(_XmlFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     /* Init */
     self->xmlfile = cr_xmlfile_sopen(path, type, comtype, stat, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return -1;
     }
 
@@ -128,13 +142,25 @@ xmlfile_init(_XmlFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     return 0;
 }
 
+static int
+xmlfile_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    _XmlFileObject *self = (_XmlFileObject *)op;
+    Py_VISIT(Py_TYPE(op));
+    Py_VISIT(self->py_stat);
+    return 0;
+}
+
 static void
 xmlfile_dealloc(_XmlFileObject *self)
 {
+    PyObject_GC_UnTrack(self);
     cr_xmlfile_close(self->xmlfile, NULL);
     Py_XDECREF(self->py_stat);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -183,7 +209,7 @@ set_num_of_pkgs(_XmlFileObject *self, PyObject *args)
 
     cr_xmlfile_set_num_of_pkgs(self->xmlfile, num, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -200,7 +226,10 @@ add_pkg(_XmlFileObject *self, PyObject *args)
     PyObject *py_pkg;
     GError *err = NULL;
 
-    if (!PyArg_ParseTuple(args, "O!:add_pkg", &Package_Type, &py_pkg))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:add_pkg", state->Package_Type, &py_pkg))
         return NULL;
 
     if (check_XmlFileStatus(self))
@@ -208,7 +237,7 @@ add_pkg(_XmlFileObject *self, PyObject *args)
 
     cr_xmlfile_add_pkg(self->xmlfile, Package_FromPyObject(py_pkg), &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -233,7 +262,7 @@ add_chunk(_XmlFileObject *self, PyObject *args)
 
     cr_xmlfile_add_chunk(self->xmlfile, chunk, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -258,7 +287,7 @@ xmlfile_close(_XmlFileObject *self, G_GNUC_UNUSED void *nothing)
     self->py_stat = NULL;
 
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -277,16 +306,21 @@ static struct PyMethodDef xmlfile_methods[] = {
     {NULL, NULL, 0, NULL} /* sentinel */
 };
 
-PyTypeObject XmlFile_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.XmlFile",
-    .tp_basicsize = sizeof(_XmlFileObject),
-    .tp_dealloc = (destructor) xmlfile_dealloc,
-    .tp_repr = (reprfunc) xmlfile_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = xmlfile_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = xmlfile_methods,
-    .tp_init = (initproc) xmlfile_init,
-    .tp_new = xmlfile_new,
+static PyType_Slot XmlFile_Type_slots[] = {
+    {Py_tp_traverse, xmlfile_traverse},
+    {Py_tp_dealloc, (destructor) xmlfile_dealloc},
+    {Py_tp_repr, (reprfunc) xmlfile_repr},
+    {Py_tp_doc, (void *) xmlfile_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, xmlfile_methods},
+    {Py_tp_init, (initproc) xmlfile_init},
+    {Py_tp_new, xmlfile_new},
+    {0, NULL}
+};
+
+PyType_Spec XmlFile_Type_spec = {
+    .name = "createrepo_c.XmlFile",
+    .basicsize = sizeof(_XmlFileObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = XmlFile_Type_slots,
 };

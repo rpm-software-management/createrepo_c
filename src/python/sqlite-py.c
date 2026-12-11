@@ -25,6 +25,7 @@
 #include "package-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -35,13 +36,23 @@ typedef struct {
 static PyObject *close_db(_SqliteObject *self, void *nothing);
 
 
+int
+SqliteObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->Sqlite_Type);
+}
+
 static int
 check_SqliteStatus(const _SqliteObject *self)
 {
     assert(self != NULL);
-    assert(SqliteObject_Check(self));
     if (self->db == NULL) {
-        PyErr_SetString(CrErr_Exception,
+        set_cr_error((PyObject *)self,
             "Improper createrepo_c Sqlite object (Already closed db?)");
         return -1;
     }
@@ -55,7 +66,7 @@ sqlite_new(PyTypeObject *type,
            G_GNUC_UNUSED PyObject *args,
            G_GNUC_UNUSED PyObject *kwds)
 {
-    _SqliteObject *self = (_SqliteObject *)type->tp_alloc(type, 0);
+    _SqliteObject *self = (_SqliteObject *)PyType_GenericAlloc(type, 0);
     if (self)
         self->db = NULL;
     return (PyObject *)self;
@@ -95,21 +106,31 @@ sqlite_init(_SqliteObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     /* Init */
     self->db = cr_db_open(path, db_type, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return -1;
     }
 
     return 0;
 }
 
+static int
+sqlite_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 sqlite_dealloc(_SqliteObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->db)
         cr_db_close(self->db, NULL);
 
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -141,7 +162,10 @@ add_pkg(_SqliteObject *self, PyObject *args)
     PyObject *py_pkg;
     GError *err = NULL;
 
-    if (!PyArg_ParseTuple(args, "O!:add_pkg", &Package_Type, &py_pkg))
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
+    if (!PyArg_ParseTuple(args, "O!:add_pkg", state->Package_Type, &py_pkg))
         return NULL;
 
     if (check_SqliteStatus(self))
@@ -149,7 +173,7 @@ add_pkg(_SqliteObject *self, PyObject *args)
 
     cr_db_add_pkg(self->db, Package_FromPyObject(py_pkg), &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -174,7 +198,7 @@ dbinfo_update(_SqliteObject *self, PyObject *args)
 
     cr_db_dbinfo_update(self->db, checksum, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -194,7 +218,7 @@ close_db(_SqliteObject *self, G_GNUC_UNUSED void *nothing)
         cr_db_close(self->db, &err);
         self->db = NULL;
         if (err) {
-            nice_exception(&err, NULL);
+            nice_exception((PyObject *)self, &err, NULL);
             return NULL;
         }
     }
@@ -212,16 +236,21 @@ static struct PyMethodDef sqlite_methods[] = {
     {NULL, NULL, 0, NULL} /* sentinel */
 };
 
-PyTypeObject Sqlite_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.Sqlite",
-    .tp_basicsize = sizeof(_SqliteObject),
-    .tp_dealloc = (destructor) sqlite_dealloc,
-    .tp_repr = (reprfunc) sqlite_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = sqlite_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = sqlite_methods,
-    .tp_init = (initproc) sqlite_init,
-    .tp_new = sqlite_new,
+static PyType_Slot Sqlite_Type_slots[] = {
+    {Py_tp_traverse, sqlite_traverse},
+    {Py_tp_dealloc, (destructor) sqlite_dealloc},
+    {Py_tp_repr, (reprfunc) sqlite_repr},
+    {Py_tp_doc, (void *) sqlite_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, sqlite_methods},
+    {Py_tp_init, (initproc) sqlite_init},
+    {Py_tp_new, sqlite_new},
+    {0, NULL}
+};
+
+PyType_Spec Sqlite_Type_spec = {
+    .name = "createrepo_c.Sqlite",
+    .basicsize = sizeof(_SqliteObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Sqlite_Type_slots,
 };

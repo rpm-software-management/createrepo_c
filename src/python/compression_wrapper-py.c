@@ -17,7 +17,6 @@
  * USA.
  */
 
-#define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <assert.h>
 #include <stddef.h>
@@ -26,6 +25,7 @@
 #include "exception-py.h"
 #include "contentstat-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 /*
  * Module functions
@@ -43,7 +43,7 @@ py_compression_suffix(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_detect_compression(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_detect_compression(PyObject *self, PyObject *args)
 {
     long type;
     char *filename;
@@ -54,7 +54,7 @@ py_detect_compression(G_GNUC_UNUSED PyObject *self, PyObject *args)
 
     type = cr_detect_compression(filename, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -84,13 +84,23 @@ typedef struct {
 
 static PyObject * py_close(_CrFileObject *self, void *nothing);
 
+int
+CrFileObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        PyErr_Clear();
+        return 0;
+    }
+    return PyObject_TypeCheck(o, state->CrFile_Type);
+}
+
 static int
 check_CrFileStatus(const _CrFileObject *self)
 {
     assert(self != NULL);
-    assert(CrFileObject_Check(self));
     if (self->f == NULL) {
-        PyErr_SetString(CrErr_Exception,
+        set_cr_error((PyObject *)self,
             "Improper createrepo_c CrFile object (Already closed file?).");
         return -1;
     }
@@ -104,7 +114,7 @@ crfile_new(PyTypeObject *type,
            G_GNUC_UNUSED PyObject *args,
            G_GNUC_UNUSED PyObject *kwds)
 {
-    _CrFileObject *self = (_CrFileObject *)type->tp_alloc(type, 0);
+    _CrFileObject *self = (_CrFileObject *)PyType_GenericAlloc(type, 0);
     if (self) {
         self->f = NULL;
         self->py_stat = NULL;
@@ -137,9 +147,12 @@ crfile_init(_CrFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
         return -1;
     }
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return -1;
     if (py_stat == Py_None) {
         stat = NULL;
-    } else if (ContentStatObject_Check(py_stat)) {
+    } else if (PyObject_TypeCheck(py_stat, state->ContentStat_Type)) {
         stat = ContentStat_FromPyObject(py_stat);
     } else {
         PyErr_SetString(PyExc_TypeError, "Use ContentStat or None");
@@ -159,7 +172,7 @@ crfile_init(_CrFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     /* Init */
     self->f = cr_sopen(path, mode, comtype, stat, &err);
     if (err) {
-        nice_exception(&err, "CrFile %s init failed: ", path);
+        nice_exception((PyObject *)self, &err, "CrFile %s init failed: ", path);
         return -1;
     }
 
@@ -169,13 +182,25 @@ crfile_init(_CrFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
     return 0;
 }
 
+static int
+crfile_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    _CrFileObject *self = (_CrFileObject *)op;
+    Py_VISIT(Py_TYPE(op));
+    Py_VISIT(self->py_stat);
+    return 0;
+}
+
 static void
 crfile_dealloc(_CrFileObject *self)
 {
+    PyObject_GC_UnTrack(self);
     cr_close(self->f, NULL);
     Py_XDECREF(self->py_stat);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -206,19 +231,21 @@ PyDoc_STRVAR(write__doc__,
 static PyObject *
 py_write(_CrFileObject *self, PyObject *args)
 {
-    char *str;
-    Py_ssize_t len;
+    Py_buffer data;
     GError *tmp_err = NULL;
 
-    if (!PyArg_ParseTuple(args, "s#:set_num_of_pkgs", &str, &len))
+    if (!PyArg_ParseTuple(args, "s*:write", &data))
         return NULL;
 
-    if (check_CrFileStatus(self))
+    if (check_CrFileStatus(self)) {
+        PyBuffer_Release(&data);
         return NULL;
+    }
 
-    cr_write(self->f, str, len, &tmp_err);
+    cr_write(self->f, data.buf, data.len, &tmp_err);
+    PyBuffer_Release(&data);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -243,7 +270,7 @@ py_close(_CrFileObject *self, G_GNUC_UNUSED void *nothing)
     self->py_stat = NULL;
 
     if (tmp_err) {
-        nice_exception(&tmp_err, "Close error: ");
+        nice_exception((PyObject *)self, &tmp_err, "Close error: ");
         return NULL;
     }
 
@@ -256,16 +283,21 @@ static struct PyMethodDef crfile_methods[] = {
     {NULL, NULL, 0, NULL} /* sentinel */
 };
 
-PyTypeObject CrFile_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.CrFile",
-    .tp_basicsize = sizeof(_CrFileObject),
-    .tp_dealloc = (destructor) crfile_dealloc,
-    .tp_repr = (reprfunc) crfile_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = "CrFile object",
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = crfile_methods,
-    .tp_init = (initproc) crfile_init,
-    .tp_new = crfile_new,
+static PyType_Slot CrFile_Type_slots[] = {
+    {Py_tp_traverse, crfile_traverse},
+    {Py_tp_dealloc, (destructor) crfile_dealloc},
+    {Py_tp_repr, (reprfunc) crfile_repr},
+    {Py_tp_doc, (void *) "CrFile object"},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, crfile_methods},
+    {Py_tp_init, (initproc) crfile_init},
+    {Py_tp_new, crfile_new},
+    {0, NULL}
+};
+
+PyType_Spec CrFile_Type_spec = {
+    .name = "createrepo_c.CrFile",
+    .basicsize = sizeof(_CrFileObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = CrFile_Type_slots,
 };

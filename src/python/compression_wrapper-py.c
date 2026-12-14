@@ -115,10 +115,10 @@ check_CrFileStatus(const _CrFileObject *self)
 
 static PyObject *
 crfile_new(PyTypeObject *type,
-           G_GNUC_UNUSED PyObject *args,
-           G_GNUC_UNUSED PyObject *kwds)
+           PyObject *args,
+           PyObject *kwds)
 {
-    _CrFileObject *self = (_CrFileObject *)PyType_GenericAlloc(type, 0);
+    _CrFileObject *self = (_CrFileObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->f = NULL;
         self->py_stat = NULL;

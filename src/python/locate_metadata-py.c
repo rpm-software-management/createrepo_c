@@ -74,10 +74,10 @@ check_MetadataLocationStatus(const _MetadataLocationObject *self)
 
 static PyObject *
 metadatalocation_new(PyTypeObject *type,
-                     G_GNUC_UNUSED PyObject *args,
-                     G_GNUC_UNUSED PyObject *kwds)
+                     PyObject *args,
+                     PyObject *kwds)
 {
-    _MetadataLocationObject *self = (_MetadataLocationObject *)PyType_GenericAlloc(type, 0);
+    _MetadataLocationObject *self = (_MetadataLocationObject *)PyType_GenericNew(type, args, kwds);
     if (self)
         self->ml = NULL;
     return (PyObject *)self;

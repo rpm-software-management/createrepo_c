@@ -97,10 +97,10 @@ check_UpdateCollectionPackageStatus(const _UpdateCollectionPackageObject *self)
 
 static PyObject *
 updatecollectionpackage_new(PyTypeObject *type,
-                            G_GNUC_UNUSED PyObject *args,
-                            G_GNUC_UNUSED PyObject *kwds)
+                            PyObject *args,
+                            PyObject *kwds)
 {
-    _UpdateCollectionPackageObject *self = (_UpdateCollectionPackageObject *)PyType_GenericAlloc(type, 0);
+    _UpdateCollectionPackageObject *self = (_UpdateCollectionPackageObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->pkg = NULL;
     }

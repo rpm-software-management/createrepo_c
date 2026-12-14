@@ -67,10 +67,10 @@ check_SqliteStatus(const _SqliteObject *self)
 
 static PyObject *
 sqlite_new(PyTypeObject *type,
-           G_GNUC_UNUSED PyObject *args,
-           G_GNUC_UNUSED PyObject *kwds)
+           PyObject *args,
+           PyObject *kwds)
 {
-    _SqliteObject *self = (_SqliteObject *)PyType_GenericAlloc(type, 0);
+    _SqliteObject *self = (_SqliteObject *)PyType_GenericNew(type, args, kwds);
     if (self)
         self->db = NULL;
     return (PyObject *)self;

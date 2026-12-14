@@ -97,10 +97,10 @@ check_UpdateReferenceStatus(const _UpdateReferenceObject *self)
 
 static PyObject *
 updatereference_new(PyTypeObject *type,
-                    G_GNUC_UNUSED PyObject *args,
-                    G_GNUC_UNUSED PyObject *kwds)
+                    PyObject *args,
+                    PyObject *kwds)
 {
-    _UpdateReferenceObject *self = (_UpdateReferenceObject *)PyType_GenericAlloc(type, 0);
+    _UpdateReferenceObject *self = (_UpdateReferenceObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->reference = NULL;
     }

@@ -832,10 +832,10 @@ check_PkgIteratorStatus(const _PkgIteratorObject *self)
 
 static PyObject *
 pkg_iterator_new(PyTypeObject *type,
-            G_GNUC_UNUSED PyObject *args,
-            G_GNUC_UNUSED PyObject *kwds)
+            PyObject *args,
+            PyObject *kwds)
 {
-    _PkgIteratorObject *self = (_PkgIteratorObject *)PyType_GenericAlloc(type, 0);
+    _PkgIteratorObject *self = (_PkgIteratorObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->pkg_iterator = NULL;
         self->cbdata = g_malloc0(sizeof(CbData));

@@ -100,10 +100,10 @@ check_UpdateRecordStatus(const _UpdateRecordObject *self)
 
 static PyObject *
 updaterecord_new(PyTypeObject *type,
-                 G_GNUC_UNUSED PyObject *args,
-                 G_GNUC_UNUSED PyObject *kwds)
+                 PyObject *args,
+                 PyObject *kwds)
 {
-    _UpdateRecordObject *self = (_UpdateRecordObject *)PyType_GenericAlloc(type, 0);
+    _UpdateRecordObject *self = (_UpdateRecordObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->record = NULL;
     }

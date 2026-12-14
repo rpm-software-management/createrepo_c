@@ -99,10 +99,10 @@ check_UpdateCollectionStatus(const _UpdateCollectionObject *self)
 
 static PyObject *
 updatecollection_new(PyTypeObject *type,
-                     G_GNUC_UNUSED PyObject *args,
-                     G_GNUC_UNUSED PyObject *kwds)
+                     PyObject *args,
+                     PyObject *kwds)
 {
-    _UpdateCollectionObject *self = (_UpdateCollectionObject *)PyType_GenericAlloc(type, 0);
+    _UpdateCollectionObject *self = (_UpdateCollectionObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->collection = NULL;
     }

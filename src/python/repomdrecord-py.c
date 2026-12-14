@@ -97,10 +97,10 @@ check_RepomdRecordStatus(const _RepomdRecordObject *self)
 
 static PyObject *
 repomdrecord_new(PyTypeObject *type,
-                 G_GNUC_UNUSED PyObject *args,
-                 G_GNUC_UNUSED PyObject *kwds)
+                 PyObject *args,
+                 PyObject *kwds)
 {
-    _RepomdRecordObject *self = (_RepomdRecordObject *)PyType_GenericAlloc(type, 0);
+    _RepomdRecordObject *self = (_RepomdRecordObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->record = NULL;
     }

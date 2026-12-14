@@ -75,10 +75,10 @@ check_RepomdStatus(const _RepomdObject *self)
 
 static PyObject *
 repomd_new(PyTypeObject *type,
-           G_GNUC_UNUSED PyObject *args,
-           G_GNUC_UNUSED PyObject *kwds)
+           PyObject *args,
+           PyObject *kwds)
 {
-    _RepomdObject *self = (_RepomdObject *)PyType_GenericAlloc(type, 0);
+    _RepomdObject *self = (_RepomdObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->repomd = NULL;
     }

@@ -67,10 +67,10 @@ check_MetadataStatus(const _MetadataObject *self)
 
 static PyObject *
 metadata_new(PyTypeObject *type,
-             G_GNUC_UNUSED PyObject *args,
-             G_GNUC_UNUSED PyObject *kwds)
+             PyObject *args,
+             PyObject *kwds)
 {
-    _MetadataObject *self = (_MetadataObject *)PyType_GenericAlloc(type, 0);
+    _MetadataObject *self = (_MetadataObject *)PyType_GenericNew(type, args, kwds);
     if (self)
         self->md = NULL;
     return (PyObject *)self;

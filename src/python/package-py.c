@@ -113,10 +113,10 @@ check_PackageStatus(const _PackageObject *self)
 
 static PyObject *
 package_new(PyTypeObject *type,
-            G_GNUC_UNUSED PyObject *args,
-            G_GNUC_UNUSED PyObject *kwds)
+            PyObject *args,
+            PyObject *kwds)
 {
-    _PackageObject *self = (_PackageObject *)PyType_GenericAlloc(type, 0);
+    _PackageObject *self = (_PackageObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->package = NULL;
         self->free_on_destroy = 1;

@@ -60,7 +60,10 @@ Object_FromUpdateRecord(PyObject *context, cr_UpdateRecord *rec)
 cr_UpdateRecord *
 UpdateRecord_FromPyObject(PyObject *o)
 {
-    if (!UpdateRecordObject_Check(o)) {
+    int is_expected_type = UpdateRecordObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a UpdateRecord object.");
         return NULL;
     }
@@ -72,8 +75,12 @@ UpdateRecordObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->UpdateRecord_Type);
 }
@@ -172,6 +179,8 @@ append_reference(_UpdateRecordObject *self, PyObject *args)
         return NULL;
 
     orig = UpdateReference_FromPyObject(pkg);
+    if (!orig && PyErr_Occurred())
+        return NULL;
     new = cr_updatereference_copy(orig);
     cr_updaterecord_append_reference(self->record, new);
     Py_RETURN_NONE;
@@ -197,6 +206,8 @@ append_collection(_UpdateRecordObject *self, PyObject *args)
         return NULL;
 
     orig = UpdateCollection_FromPyObject(pkg);
+    if (!orig && PyErr_Occurred())
+        return NULL;
     new = cr_updatecollection_copy(orig);
     cr_updaterecord_append_collection(self->record, new);
     Py_RETURN_NONE;

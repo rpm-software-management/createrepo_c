@@ -53,8 +53,24 @@ get_cr_module_state(PyObject *module)
 static inline cr_module_state *
 get_cr_module_state_from_object(PyObject *object)
 {
-    /* PyType_GetModuleByDef is in the stable ABI only from Python 3.13. */
-    PyObject *mro = PyObject_GetAttrString((PyObject *)Py_TYPE(object), "__mro__");
+    /*
+     * Once Python 3.13 is the minimum stable ABI, replace this body with:
+     *
+     * PyObject *module = PyType_GetModuleByDef(Py_TYPE(object), &createrepo_c_module_def);
+     * if (!module)
+     *     return NULL;
+     * return get_cr_module_state(module);
+     */
+    /* Call type's descriptor directly to bypass custom metaclass attributes. */
+    PyObject *type_dict = PyObject_GetAttrString((PyObject *)&PyType_Type, "__dict__");
+    if (!type_dict)
+        return NULL;
+    PyObject *descriptor = PyMapping_GetItemString(type_dict, "__mro__");
+    Py_DECREF(type_dict);
+    if (!descriptor)
+        return NULL;
+    PyObject *mro = PyObject_CallMethod(descriptor, "__get__", "O", (PyObject *)Py_TYPE(object));
+    Py_DECREF(descriptor);
     if (!mro)
         return NULL;
 
@@ -74,6 +90,7 @@ get_cr_module_state_from_object(PyObject *object)
         PyTypeObject *type = (PyTypeObject *)base;
         PyObject *module = PyType_GetModule(type);
         if (!module) {
+            /* Types without an associated module raise TypeError and are skipped. */
             if (!PyErr_ExceptionMatches(PyExc_TypeError)) {
                 Py_DECREF(mro);
                 return NULL;
@@ -81,7 +98,12 @@ get_cr_module_state_from_object(PyObject *object)
             PyErr_Clear();
             continue;
         }
-        if (PyModule_GetDef(module) == &createrepo_c_module_def) {
+        struct PyModuleDef *definition = PyModule_GetDef(module);
+        if (!definition && PyErr_Occurred()) {
+            Py_DECREF(mro);
+            return NULL;
+        }
+        if (definition == &createrepo_c_module_def) {
             cr_module_state *state = get_cr_module_state(module);
             Py_DECREF(mro);
             return state;

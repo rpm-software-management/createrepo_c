@@ -41,8 +41,12 @@ SqliteObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->Sqlite_Type);
 }
@@ -171,7 +175,10 @@ add_pkg(_SqliteObject *self, PyObject *args)
     if (check_SqliteStatus(self))
         return NULL;
 
-    cr_db_add_pkg(self->db, Package_FromPyObject(py_pkg), &err);
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
+    cr_db_add_pkg(self->db, pkg, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         return NULL;

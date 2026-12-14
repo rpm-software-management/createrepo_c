@@ -81,6 +81,11 @@ c_newpkgcb(cr_Package **pkg,
         *pkg = NULL;
     } else {
         *pkg = Package_FromPyObject(result);
+        if (!*pkg && PyErr_Occurred()) {
+            Py_DECREF(result);
+            PyErr_ToGError(err);
+            return CR_CB_RET_ERR;
+        }
         if (data->py_pkgcb != Py_None) {
             // Store reference to the python pkg (result) only if we will need it later
             PyObject *keyFromPtr = PyLong_FromVoidPtr(*pkg);
@@ -677,6 +682,11 @@ py_xml_parse_repomd(PyObject *self, PyObject *args)
     cbdata.py_pkgs      = NULL;
 
     repomd = Repomd_FromPyObject(py_repomd);
+    if (!repomd && PyErr_Occurred()) {
+        Py_DECREF(py_repomd);
+        Py_DECREF(py_warningcb);
+        return NULL;
+    }
 
     cr_xml_parse_repomd(filename,
                        repomd,
@@ -732,6 +742,11 @@ py_xml_parse_updateinfo(PyObject *self, PyObject *args)
     cbdata.py_pkgs      = NULL;
 
     updateinfo = UpdateInfo_FromPyObject(py_updateinfo);
+    if (!updateinfo && PyErr_Occurred()) {
+        Py_DECREF(py_updateinfo);
+        Py_DECREF(py_warningcb);
+        return NULL;
+    }
 
     cr_xml_parse_updateinfo(filename,
                             updateinfo,
@@ -761,8 +776,12 @@ PkgIteratorObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->PkgIterator_Type);
 }
@@ -770,7 +789,10 @@ PkgIteratorObject_Check(PyObject *o)
 cr_PkgIterator *
 PkgIterator_FromPyObject(PyObject *o)
 {
-    if (!PkgIteratorObject_Check(o)) {
+    int is_expected_type = PkgIteratorObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a createrepo_c.PkgIterator object.");
         return NULL;
     }

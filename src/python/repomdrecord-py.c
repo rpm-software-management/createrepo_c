@@ -57,7 +57,10 @@ Object_FromRepomdRecord(PyObject *context, cr_RepomdRecord *rec)
 cr_RepomdRecord *
 RepomdRecord_FromPyObject(PyObject *o)
 {
-    if (!RepomdRecordObject_Check(o)) {
+    int is_expected_type = RepomdRecordObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a RepomdRecord object.");
         return NULL;
     }
@@ -69,8 +72,12 @@ RepomdRecordObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->RepomdRecord_Type);
 }
@@ -226,8 +233,11 @@ compress_and_fill(_RepomdRecordObject *self, PyObject *args)
     if (check_RepomdRecordStatus(self))
         return NULL;
 
+    cr_RepomdRecord *record = RepomdRecord_FromPyObject(compressed_repomdrecord);
+    if (!record && PyErr_Occurred())
+        return NULL;
     cr_repomd_record_compress_and_fill(self->record,
-                                       RepomdRecord_FromPyObject(compressed_repomdrecord),
+                                       record,
                                        checksum_type,
                                        compression_type,
                                        zck_dict_dir,
@@ -304,8 +314,10 @@ load_contentstat(_RepomdRecordObject *self, PyObject *args)
     if (check_RepomdRecordStatus(self))
         return NULL;
 
-    cr_repomd_record_load_contentstat(self->record,
-                                      ContentStat_FromPyObject(contentstat));
+    cr_ContentStat *stat = ContentStat_FromPyObject(contentstat);
+    if (!stat && PyErr_Occurred())
+        return NULL;
+    cr_repomd_record_load_contentstat(self->record, stat);
     Py_RETURN_NONE;
 }
 

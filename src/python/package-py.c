@@ -36,7 +36,10 @@ typedef struct {
 cr_Package *
 Package_FromPyObject(PyObject *o)
 {
-    if (!PackageObject_Check(o)) {
+    int is_expected_type = PackageObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a createrepo_c.Package object.");
         return NULL;
     }
@@ -85,8 +88,12 @@ PackageObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->Package_Type);
 }

@@ -57,7 +57,10 @@ Object_FromUpdateCollectionPackage(PyObject *context, cr_UpdateCollectionPackage
 cr_UpdateCollectionPackage *
 UpdateCollectionPackage_FromPyObject(PyObject *o)
 {
-    if (!UpdateCollectionPackageObject_Check(o)) {
+    int is_expected_type = UpdateCollectionPackageObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a UpdateCollectionPackage object.");
         return NULL;
     }
@@ -69,8 +72,12 @@ UpdateCollectionPackageObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->UpdateCollectionPackage_Type);
 }

@@ -41,8 +41,12 @@ XmlFileObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->XmlFile_Type);
 }
@@ -114,6 +118,8 @@ xmlfile_init(_XmlFileObject *self, PyObject *args, G_GNUC_UNUSED PyObject *kwds)
         stat = NULL;
     } else if (PyObject_TypeCheck(py_stat, state->ContentStat_Type)) {
         stat = ContentStat_FromPyObject(py_stat);
+        if (!stat && PyErr_Occurred())
+            return -1;
     } else {
         PyErr_SetString(PyExc_TypeError, "Use ContentStat or None");
         return -1;
@@ -235,7 +241,10 @@ add_pkg(_XmlFileObject *self, PyObject *args)
     if (check_XmlFileStatus(self))
         return NULL;
 
-    cr_xmlfile_add_pkg(self->xmlfile, Package_FromPyObject(py_pkg), &err);
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
+    cr_xmlfile_add_pkg(self->xmlfile, pkg, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         return NULL;

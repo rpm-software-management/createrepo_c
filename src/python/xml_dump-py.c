@@ -40,7 +40,10 @@ py_xml_dump_primary(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!:py_xml_dump_primary", state->Package_Type, &py_pkg))
         return NULL;
 
-    xml = cr_xml_dump_primary(Package_FromPyObject(py_pkg), &err);
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
+    xml = cr_xml_dump_primary(pkg, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         free(xml);
@@ -63,7 +66,10 @@ py_xml_dump_filelists(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!:py_xml_dump_filelists", state->Package_Type, &py_pkg))
         return NULL;
 
-    xml = cr_xml_dump_filelists(Package_FromPyObject(py_pkg), &err);
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
+    xml = cr_xml_dump_filelists(pkg, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         free(xml);
@@ -86,7 +92,10 @@ py_xml_dump_filelists_ext(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!:py_xml_dump_filelists_ext", state->Package_Type, &py_pkg))
         return NULL;
 
-    xml = cr_xml_dump_filelists_ext(Package_FromPyObject(py_pkg), &err);
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
+    xml = cr_xml_dump_filelists_ext(pkg, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         free(xml);
@@ -109,7 +118,10 @@ py_xml_dump_other(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!:py_xml_dump_other", state->Package_Type, &py_pkg))
         return NULL;
 
-    xml = cr_xml_dump_other(Package_FromPyObject(py_pkg), &err);
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
+    xml = cr_xml_dump_other(pkg, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         free(xml);
@@ -134,10 +146,13 @@ py_xml_dump(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O!|p:py_xml_dump", state->Package_Type, &py_pkg, &filelists_ext))
         return NULL;
 
+    cr_Package *pkg = Package_FromPyObject(py_pkg);
+    if (!pkg && PyErr_Occurred())
+        return NULL;
     if (filelists_ext) {
-        xml_res = cr_xml_dump_ext(Package_FromPyObject(py_pkg), &err);
+        xml_res = cr_xml_dump_ext(pkg, &err);
     } else {
-        xml_res = cr_xml_dump(Package_FromPyObject(py_pkg), &err);
+        xml_res = cr_xml_dump(pkg, &err);
     }
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
@@ -177,7 +192,10 @@ py_xml_dump_updaterecord(PyObject *self, PyObject *args)
                           state->UpdateRecord_Type, &py_rec))
         return NULL;
 
-    xml = cr_xml_dump_updaterecord(UpdateRecord_FromPyObject(py_rec), &err);
+    cr_UpdateRecord *record = UpdateRecord_FromPyObject(py_rec);
+    if (!record && PyErr_Occurred())
+        return NULL;
+    xml = cr_xml_dump_updaterecord(record, &err);
     if (err) {
         nice_exception((PyObject *)self, &err, NULL);
         free(xml);

@@ -8,6 +8,29 @@ from .fixtures import REPO_01_PRIXML
 
 
 class TestModuleState(unittest.TestCase):
+    def test_metaclass_cannot_override_module_lookup(self):
+        class OverrideAttribute(type):
+            def __getattribute__(cls, name):
+                if name == "__mro__":
+                    raise MemoryError("metaclass intercepted __mro__")
+                return super().__getattribute__(name)
+
+        class OverrideDescriptor(type):
+            @property
+            def __mro__(cls):
+                raise RuntimeError("metaclass replaced __mro__")
+
+        class Package(createrepo_c.Package, metaclass=OverrideAttribute):
+            pass
+
+        class Record(createrepo_c.UpdateRecord, metaclass=OverrideDescriptor):
+            pass
+
+        self.assertIn("<package", createrepo_c.xml_dump_primary(Package()))
+        record = Record()
+        record.append_reference(createrepo_c.UpdateReference())
+        self.assertEqual(len(record.references), 1)
+
     def test_reimport_preserves_existing_objects(self):
         original = createrepo_c._createrepo_c
         record = original.UpdateRecord()

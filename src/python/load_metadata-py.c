@@ -42,8 +42,12 @@ MetadataObject_Check(PyObject *o)
 {
     cr_module_state *state = get_cr_module_state_from_object(o);
     if (!state) {
-        PyErr_Clear();
-        return 0;
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
     }
     return PyObject_TypeCheck(o, state->Metadata_Type);
 }
@@ -173,7 +177,10 @@ load_xml(_MetadataObject *self, PyObject *args)
     if (check_MetadataStatus(self))
         return NULL;
 
-    if (cr_metadata_load_xml(self->md, MetadataLocation_FromPyObject(ml), &tmp_err) != CRE_OK) {
+    struct cr_MetadataLocation *location = MetadataLocation_FromPyObject(ml);
+    if (!location && PyErr_Occurred())
+        return NULL;
+    if (cr_metadata_load_xml(self->md, location, &tmp_err) != CRE_OK) {
         nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
@@ -237,8 +244,11 @@ ht_add(_MetadataObject *self, PyObject *args)
         return NULL;
 
     pkg = Package_FromPyObject(pkg);
-    if (!pkg)
+    if (!pkg) {
+        if (PyErr_Occurred())
+            return NULL;
         Py_RETURN_NONE;
+    }
 
     Py_XINCREF(py_pkg);
     // XXX: Store referenced object for Py_XDECREF!!!!!
@@ -329,8 +339,11 @@ ht_get(_MetadataObject *self, PyObject *args)
         return NULL;
 
     cr_Package *pkg = g_hash_table_lookup(cr_metadata_hashtable(self->md), key);
-    if (!pkg)
+    if (!pkg) {
+        if (PyErr_Occurred())
+            return NULL;
         Py_RETURN_NONE;
+    }
     return (Object_FromPackage_WithParent(pkg, 0, (PyObject *) self));
 }
 

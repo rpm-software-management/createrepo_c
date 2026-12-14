@@ -68,6 +68,18 @@ class TestCaseCrFile(unittest.TestCase):
         with open(path) as foo:
             self.assertEqual(foo.read(), "foobar")
 
+    def test_crfile_write_bytes_like_objects(self):
+        path = os.path.join(self.tmpdir, "buffers")
+        f = cr.CrFile(path, cr.MODE_WRITE, cr.NO_COMPRESSION)
+        f.write("é")
+        f.write(b"\x00")
+        f.write(bytearray(b"abc"))
+        f.write(memoryview(b"def"))
+        f.close()
+
+        with open(path, "rb") as written:
+            self.assertEqual(written.read(), "é".encode("utf-8") + b"\x00abcdef")
+
     def test_crfile_gz_compression(self):
         path = os.path.join(self.tmpdir, "foo.gz")
         f = cr.CrFile(path, cr.MODE_WRITE, cr.GZ_COMPRESSION)

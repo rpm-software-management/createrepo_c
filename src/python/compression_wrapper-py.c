@@ -231,8 +231,8 @@ crfile_repr(_CrFileObject *self)
 /* CrFile methods */
 
 PyDoc_STRVAR(write__doc__,
-"write() -> None\n\n"
-"Write a data to the file");
+"write(data) -> None\n\n"
+"Write UTF-8 text or a C-contiguous bytes-like object to the file.");
 
 static PyObject *
 py_write(_CrFileObject *self, PyObject *args)

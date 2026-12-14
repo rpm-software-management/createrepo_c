@@ -40,10 +40,12 @@
 
 
 rpmts cr_ts = NULL;
+static GMutex package_parser_mutex;
+static gboolean package_parser_initialized = FALSE;
 
 
-static gpointer
-cr_package_parser_init_once_cb(gpointer user_data G_GNUC_UNUSED)
+static void
+cr_package_parser_initialize(void)
 {
     rpmReadConfigFiles(NULL, NULL);
     cr_ts = rpmtsCreate();
@@ -55,18 +57,21 @@ cr_package_parser_init_once_cb(gpointer user_data G_GNUC_UNUSED)
     vsflags |= _RPMVSF_NOSIGNATURES;
     vsflags |= RPMVSF_NOHDRCHK;
     rpmtsSetVSFlags(cr_ts, vsflags);
-    return NULL;
 }
 
 void
 cr_package_parser_init()
 {
-    static GOnce package_parser_init_once = G_ONCE_INIT;
-    g_once(&package_parser_init_once, cr_package_parser_init_once_cb, NULL);
+    g_mutex_lock(&package_parser_mutex);
+    if (!package_parser_initialized) {
+        cr_package_parser_initialize();
+        package_parser_initialized = TRUE;
+    }
+    g_mutex_unlock(&package_parser_mutex);
 }
 
-static gpointer
-cr_package_parser_cleanup_once_cb(gpointer user_data G_GNUC_UNUSED)
+static void
+cr_package_parser_finalize(void)
 {
     if (cr_ts) {
         rpmtsFree(cr_ts);
@@ -75,14 +80,17 @@ cr_package_parser_cleanup_once_cb(gpointer user_data G_GNUC_UNUSED)
 
     rpmFreeMacros(NULL);
     rpmFreeRpmrc();
-    return NULL;
 }
 
 void
 cr_package_parser_cleanup()
 {
-    static GOnce package_parser_cleanup_once = G_ONCE_INIT;
-    g_once(&package_parser_cleanup_once, cr_package_parser_cleanup_once_cb, NULL);
+    g_mutex_lock(&package_parser_mutex);
+    if (package_parser_initialized) {
+        cr_package_parser_finalize();
+        package_parser_initialized = FALSE;
+    }
+    g_mutex_unlock(&package_parser_mutex);
 }
 
 static gboolean

@@ -93,6 +93,33 @@ static struct PyMethodDef createrepo_c_methods[] = {
     {NULL, NULL, 0, NULL} /* sentinel */
 };
 
+static int native_initialized = 0;
+
+static void
+createrepo_c_native_cleanup(void)
+{
+    cr_package_parser_cleanup();
+    cr_xml_dump_cleanup();
+    native_initialized = 0;
+}
+
+static int
+createrepo_c_native_init(void)
+{
+    if (native_initialized)
+        return 0;
+
+    if (Py_AtExit(createrepo_c_native_cleanup) < 0) {
+        PyErr_SetString(PyExc_RuntimeError, "Could not register createrepo_c cleanup");
+        return -1;
+    }
+
+    cr_xml_dump_init();
+    cr_package_parser_init();
+    native_initialized = 1;
+    return 0;
+}
+
 static int
 createrepo_c_add_type(PyObject *module, PyType_Spec *spec, const char *name,
                       PyTypeObject **out)
@@ -173,11 +200,8 @@ createrepo_c_exec(PyObject *m)
 
     /* Createrepo init */
 
-    cr_xml_dump_init();
-    cr_package_parser_init();
-
-    Py_AtExit(cr_xml_dump_cleanup);
-    Py_AtExit(cr_package_parser_cleanup);
+    if (createrepo_c_native_init() < 0)
+        return -1;
 
     /* Module constants */
 

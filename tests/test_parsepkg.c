@@ -30,6 +30,23 @@
 #define EMPTY_PKG   TEST_PACKAGES_PATH"empty-0-0.x86_64.rpm"
 
 static void
+test_parsepkg_reinitialize(void)
+{
+    cr_package_parser_cleanup();
+    cr_package_parser_cleanup();
+    cr_package_parser_init();
+    cr_package_parser_init();
+
+    GError *err = NULL;
+    cr_Package *pkg = cr_package_from_rpm(EMPTY_PKG, CR_CHECKSUM_SHA256,
+                                          EMPTY_PKG, NULL, 5, NULL,
+                                          CR_HDRR_NONE, &err);
+    g_assert_no_error(err);
+    g_assert_nonnull(pkg);
+    cr_package_free(pkg);
+}
+
+static void
 test_parsepkg_header_replaces_control_chars_in_user_text(void)
 {
     Header hdr = headerNew();
@@ -243,6 +260,7 @@ main(int argc, char *argv[])
 
     cr_package_parser_init();
 
+    g_test_add_func("/parsepkg/reinitialize", test_parsepkg_reinitialize);
     g_test_add_func("/parsepkg/header_replaces_control_chars_in_user_text",
                     test_parsepkg_header_replaces_control_chars_in_user_text);
     g_test_add_func("/parsepkg/header_rejects_control_chars_in_dependencies",

@@ -166,16 +166,23 @@ Number of workers to spawn to read rpms.
 Use xz for repodata compression.
 .SS \-\-compress\-type COMPRESSION_TYPE
 .sp
+.if @WITH_ZCHUNK_MAN@ \{\
 Which compression type to use. Supported compressions are: bz2, gz, zck, zstd, xz.
+.\}
+.if !@WITH_ZCHUNK_MAN@ \{\
+Which compression type to use. Supported compressions are: bz2, gz, zstd, xz.
+.\}
 .SS \-\-general\-compress\-type COMPRESSION_TYPE
 .sp
 Which compression type to use (even for primary, filelists and other xml).
+.if @WITH_ZCHUNK_MAN@ \{\
 .SS \-\-zck
 .sp
 Generate zchunk files as well as the standard repodata.
 .SS \-\-zck\-dict\-dir ZCK_DICT_DIR
 .sp
 Directory containing compression dictionaries for use by zchunk
+.\}
 .SS \-\-keep\-all\-metadata
 .sp
 Keep all additional metadata (not primary, filelists and other xml or sqlite files, nor their compressed variants) from source repository during update (default).

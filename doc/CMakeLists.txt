@@ -25,10 +25,20 @@ IF(WITH_LIBMODULEMD)
 ELSE()
     SET(WITH_LIBMODULEMD_MAN 0)
 ENDIF()
+IF(WITH_ZCHUNK)
+    SET(WITH_ZCHUNK_MAN 1)
+ELSE()
+    SET(WITH_ZCHUNK_MAN 0)
+ENDIF()
 CONFIGURE_FILE(createrepo_c.8.in ${CMAKE_CURRENT_BINARY_DIR}/createrepo_c.8 @ONLY)
+CONFIGURE_FILE(mergerepo_c.8.in ${CMAKE_CURRENT_BINARY_DIR}/mergerepo_c.8 @ONLY)
+CONFIGURE_FILE(modifyrepo_c.8.in ${CMAKE_CURRENT_BINARY_DIR}/modifyrepo_c.8 @ONLY)
 
 IF(CREATEREPO_C_INSTALL_MANPAGES)
-    INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/createrepo_c.8 mergerepo_c.8 modifyrepo_c.8 sqliterepo_c.8
+    INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/createrepo_c.8
+                  ${CMAKE_CURRENT_BINARY_DIR}/mergerepo_c.8
+                  ${CMAKE_CURRENT_BINARY_DIR}/modifyrepo_c.8
+                  sqliterepo_c.8
             DESTINATION "${CMAKE_INSTALL_MANDIR}/man8"
             COMPONENT bin)
 ENDIF(CREATEREPO_C_INSTALL_MANPAGES)

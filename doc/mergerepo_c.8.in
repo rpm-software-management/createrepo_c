@@ -66,12 +66,14 @@ Do not merge updateinfo metadata
 .SS \-\-compress\-type COMPRESS_TYPE
 .sp
 Which compression type to use
+.if @WITH_ZCHUNK_MAN@ \{\
 .SS \-\-zck
 .sp
 Generate zchunk files as well as the standard repodata.
 .SS \-\-zck\-dict\-dir ZCK_DICT_DIR
 .sp
 Directory containing compression dictionaries for use by zchunk
+.\}
 .SS \-\-method MERGE_METHOD
 .sp
 Specify merge method for packages with the same name and arch.

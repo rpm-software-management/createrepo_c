@@ -45,8 +45,14 @@ SET (createrepo_cmodule_SRCS
     )
 
 IF (SKBUILD)
-    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
-    Python_add_library(_createrepo_c MODULE WITH_SOABI ${createrepo_cmodule_SRCS})
+    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module Development.SABIModule)
+    Python_add_library(_createrepo_c MODULE WITH_SOABI USE_SABI 3.11 ${createrepo_cmodule_SRCS})
+    # Hide internal Py-prefixed helpers so abi3audit checks only Python API symbols.
+    set_target_properties(_createrepo_c PROPERTIES C_VISIBILITY_PRESET hidden)
+    # Python 3.15's platform-specific ABI suffix is not recognized by older Python versions.
+    if (UNIX)
+        set_target_properties(_createrepo_c PROPERTIES SUFFIX ".abi3${CMAKE_SHARED_MODULE_SUFFIX}")
+    endif ()
 ELSE ()
     EXECUTE_PROCESS(COMMAND ${PYTHON_EXECUTABLE} -c "from sys import stdout; from sysconfig import get_path; stdout.write(get_path('platlib'))" OUTPUT_VARIABLE PYTHON_INSTALL_DIR)
     INCLUDE_DIRECTORIES (${PYTHON_INCLUDE_PATH})

@@ -29,8 +29,10 @@
 #include "repomd-py.h"
 #include "updateinfo-py.h"
 #include "exception-py.h"
+#include "modulestate.h"
 
 typedef struct {
+    PyObject *context;       /* Borrowed from the active module or iterator. */
     PyObject *py_newpkgcb;
     PyObject *py_pkgcb;
     PyObject *py_warningcb;
@@ -62,7 +64,13 @@ c_newpkgcb(cr_Package **pkg,
         return CR_CB_RET_ERR;
     }
 
-    if (!PackageObject_Check(result) && result != Py_None) {
+    cr_module_state *state = get_cr_module_state_from_context(data->context);
+    if (!state) {
+        Py_DECREF(result);
+        PyErr_ToGError(err);
+        return CR_CB_RET_ERR;
+    }
+    if (result != Py_None && !PyObject_TypeCheck(result, state->Package_Type)) {
         PyErr_SetString(PyExc_TypeError,
             "Expected a cr_Package or None as a callback return value");
         Py_DECREF(result);
@@ -73,6 +81,11 @@ c_newpkgcb(cr_Package **pkg,
         *pkg = NULL;
     } else {
         *pkg = Package_FromPyObject(result);
+        if (!*pkg && PyErr_Occurred()) {
+            Py_DECREF(result);
+            PyErr_ToGError(err);
+            return CR_CB_RET_ERR;
+        }
         if (data->py_pkgcb != Py_None) {
             // Store reference to the python pkg (result) only if we will need it later
             PyObject *keyFromPtr = PyLong_FromVoidPtr(*pkg);
@@ -120,7 +133,7 @@ c_pkgcb(cr_Package *pkg,
     } else {
         // The package was not provided by user in c_newpkgcb,
         // create new python package object
-        PyObject *new_py_pkg = Object_FromPackage(pkg, 1);
+        PyObject *new_py_pkg = Object_FromPackage(data->context, pkg, 1);
         if (!new_py_pkg) {
             Py_DECREF(keyFromPtr);
             PyErr_ToGError(err);
@@ -177,12 +190,12 @@ c_warningcb(cr_XmlParserWarningType type,
 }
 
 PyObject *
-py_xml_parse_primary(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_primary(PyObject *self, PyObject *args)
 {
     char *filename;
     int do_files;
     PyObject *py_newpkgcb, *py_pkgcb, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     GError *tmp_err = NULL;
 
     if (!PyArg_ParseTuple(args, "sOOOi:py_xml_parse_primary",
@@ -251,7 +264,7 @@ py_xml_parse_primary(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(cbdata.py_pkgs);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -259,12 +272,12 @@ py_xml_parse_primary(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_primary_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_primary_snippet(PyObject *self, PyObject *args)
 {
     char *target;
     int do_files;
     PyObject *py_newpkgcb, *py_pkgcb, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     GError *tmp_err = NULL;
 
     if (!PyArg_ParseTuple(args, "sOOOi:py_xml_parse_primary_snippet",
@@ -325,7 +338,7 @@ py_xml_parse_primary_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(cbdata.py_pkgs);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -333,11 +346,11 @@ py_xml_parse_primary_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_filelists(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_filelists(PyObject *self, PyObject *args)
 {
     char *filename;
     PyObject *py_newpkgcb, *py_pkgcb, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     GError *tmp_err = NULL;
 
     if (!PyArg_ParseTuple(args, "sOOO:py_xml_parse_filelists",
@@ -403,7 +416,7 @@ py_xml_parse_filelists(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(cbdata.py_pkgs);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -411,11 +424,11 @@ py_xml_parse_filelists(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_filelists_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_filelists_snippet(PyObject *self, PyObject *args)
 {
     char *target;
     PyObject *py_newpkgcb, *py_pkgcb, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     GError *tmp_err = NULL;
 
     if (!PyArg_ParseTuple(args, "sOOO:py_xml_parse_filelists_snippet",
@@ -475,7 +488,7 @@ py_xml_parse_filelists_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(cbdata.py_pkgs);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -483,11 +496,11 @@ py_xml_parse_filelists_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_other(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_other(PyObject *self, PyObject *args)
 {
     char *filename;
     PyObject *py_newpkgcb, *py_pkgcb, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     GError *tmp_err = NULL;
 
     if (!PyArg_ParseTuple(args, "sOOO:py_xml_parse_other",
@@ -553,7 +566,7 @@ py_xml_parse_other(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(cbdata.py_pkgs);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -561,11 +574,11 @@ py_xml_parse_other(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_other_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_other_snippet(PyObject *self, PyObject *args)
 {
     char *target;
     PyObject *py_newpkgcb, *py_pkgcb, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     GError *tmp_err = NULL;
 
     if (!PyArg_ParseTuple(args, "sOOO:py_xml_parse_other_snippet",
@@ -625,7 +638,7 @@ py_xml_parse_other_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(cbdata.py_pkgs);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -633,17 +646,18 @@ py_xml_parse_other_snippet(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_repomd(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_repomd(PyObject *self, PyObject *args)
 {
     char *filename;
     PyObject *py_repomd, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     cr_Repomd *repomd;
     GError *tmp_err = NULL;
 
+    cr_module_state *state = get_cr_module_state(self);
     if (!PyArg_ParseTuple(args, "sO!O:py_xml_parse_repomd",
                                          &filename,
-                                         &Repomd_Type,
+                                         state->Repomd_Type,
                                          &py_repomd,
                                          &py_warningcb)) {
         return NULL;
@@ -668,6 +682,11 @@ py_xml_parse_repomd(G_GNUC_UNUSED PyObject *self, PyObject *args)
     cbdata.py_pkgs      = NULL;
 
     repomd = Repomd_FromPyObject(py_repomd);
+    if (!repomd && PyErr_Occurred()) {
+        Py_DECREF(py_repomd);
+        Py_DECREF(py_warningcb);
+        return NULL;
+    }
 
     cr_xml_parse_repomd(filename,
                        repomd,
@@ -679,7 +698,7 @@ py_xml_parse_repomd(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(py_warningcb);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -687,17 +706,18 @@ py_xml_parse_repomd(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_xml_parse_updateinfo(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_parse_updateinfo(PyObject *self, PyObject *args)
 {
     char *filename;
     PyObject *py_updateinfo, *py_warningcb;
-    CbData cbdata;
+    CbData cbdata = {.context = self};
     cr_UpdateInfo *updateinfo;
     GError *tmp_err = NULL;
 
+    cr_module_state *state = get_cr_module_state(self);
     if (!PyArg_ParseTuple(args, "sO!O:py_xml_parse_updateinfo",
                                          &filename,
-                                         &UpdateInfo_Type,
+                                         state->UpdateInfo_Type,
                                          &py_updateinfo,
                                          &py_warningcb)) {
         return NULL;
@@ -722,6 +742,11 @@ py_xml_parse_updateinfo(G_GNUC_UNUSED PyObject *self, PyObject *args)
     cbdata.py_pkgs      = NULL;
 
     updateinfo = UpdateInfo_FromPyObject(py_updateinfo);
+    if (!updateinfo && PyErr_Occurred()) {
+        Py_DECREF(py_updateinfo);
+        Py_DECREF(py_warningcb);
+        return NULL;
+    }
 
     cr_xml_parse_updateinfo(filename,
                             updateinfo,
@@ -733,7 +758,7 @@ py_xml_parse_updateinfo(G_GNUC_UNUSED PyObject *self, PyObject *args)
     Py_XDECREF(py_warningcb);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -746,10 +771,28 @@ typedef struct {
     CbData *cbdata;
 } _PkgIteratorObject;
 
+int
+PkgIteratorObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
+    }
+    return PyObject_TypeCheck(o, state->PkgIterator_Type);
+}
+
 cr_PkgIterator *
 PkgIterator_FromPyObject(PyObject *o)
 {
-    if (!PkgIteratorObject_Check(o)) {
+    int is_expected_type = PkgIteratorObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a createrepo_c.PkgIterator object.");
         return NULL;
     }
@@ -757,14 +800,17 @@ PkgIterator_FromPyObject(PyObject *o)
 }
 
 PyObject *
-Object_FromPkgIterator(cr_PkgIterator *pkg_iterator)
+Object_FromPkgIterator(PyObject *context, cr_PkgIterator *pkg_iterator)
 {
     if (!pkg_iterator) {
         PyErr_SetString(PyExc_ValueError, "Expected a cr_PkgIterator pointer not NULL.");
         return NULL;
     }
 
-    PyObject *py_pkg_iterator = PyObject_CallObject((PyObject *)&PkgIterator_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    PyObject *py_pkg_iterator = PyObject_CallObject((PyObject *)state->PkgIterator_Type, NULL);
     if (!py_pkg_iterator)
         return NULL;
     ((_PkgIteratorObject *)py_pkg_iterator)->pkg_iterator = pkg_iterator;
@@ -775,9 +821,8 @@ static int
 check_PkgIteratorStatus(const _PkgIteratorObject *self)
 {
     assert(self != NULL);
-    assert(PkgIteratorObject_Check(self));
     if (self->pkg_iterator == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c PkgIterator object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c PkgIterator object.");
         return -1;
     }
     return 0;
@@ -787,13 +832,14 @@ check_PkgIteratorStatus(const _PkgIteratorObject *self)
 
 static PyObject *
 pkg_iterator_new(PyTypeObject *type,
-            G_GNUC_UNUSED PyObject *args,
-            G_GNUC_UNUSED PyObject *kwds)
+            PyObject *args,
+            PyObject *kwds)
 {
-    _PkgIteratorObject *self = (_PkgIteratorObject *)type->tp_alloc(type, 0);
+    _PkgIteratorObject *self = (_PkgIteratorObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->pkg_iterator = NULL;
         self->cbdata = g_malloc0(sizeof(CbData));
+        self->cbdata->context = (PyObject *)self;
     }
     return (PyObject *)self;
 }
@@ -846,7 +892,7 @@ pkg_iterator_init(_PkgIteratorObject *self, PyObject *args, PyObject *kwargs)
         self->cbdata->py_pkgs = NULL;
     }
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return -1;
     }
 
@@ -870,35 +916,61 @@ pkg_iterator_init(_PkgIteratorObject *self, PyObject *args, PyObject *kwargs)
         primary_path, filelists_path, other_path, ptr_c_newpkgcb, self->cbdata, ptr_c_warningcb, self->cbdata, &tmp_err);
 
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return -1;
     }
 
     if (self->pkg_iterator == NULL) {
-        PyErr_SetString(CrErr_Exception, "PkgIterator initialization failed");
+        set_cr_error((PyObject *)self, "PkgIterator initialization failed");
         return -1;
     }
 
     return 0;
 }
 
+static int
+pkg_iterator_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    _PkgIteratorObject *self = (_PkgIteratorObject *)op;
+    Py_VISIT(Py_TYPE(op));
+    if (self->cbdata) {
+        Py_VISIT(self->cbdata->py_newpkgcb);
+        Py_VISIT(self->cbdata->py_pkgcb);
+        Py_VISIT(self->cbdata->py_warningcb);
+        Py_VISIT(self->cbdata->py_pkgs);
+    }
+    return 0;
+}
+
+static int
+pkg_iterator_clear(_PkgIteratorObject *self)
+{
+    if (self->pkg_iterator) {
+        cr_PkgIterator *iterator = self->pkg_iterator;
+        self->pkg_iterator = NULL;
+        cr_PkgIterator_free(iterator, NULL);
+    }
+    if (self->cbdata) {
+        Py_CLEAR(self->cbdata->py_newpkgcb);
+        Py_CLEAR(self->cbdata->py_warningcb);
+        Py_CLEAR(self->cbdata->py_pkgs);
+    }
+    return 0;
+}
+
 static void
 pkg_iterator_dealloc(_PkgIteratorObject *self)
 {
-    GError *tmp_err = NULL;
-    if (self->pkg_iterator) {
-        cr_PkgIterator_free(self->pkg_iterator, &tmp_err);
-    }
+    PyObject_GC_UnTrack(self);
+    pkg_iterator_clear(self);
     if (self->cbdata) {
-        Py_XDECREF(self->cbdata->py_newpkgcb);
-        Py_XDECREF(self->cbdata->py_warningcb);
-        Py_XDECREF(self->cbdata->py_pkgs);
-
         free(self->cbdata);
     }
 
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -914,7 +986,7 @@ pkg_iterator_next_package(PyObject *PyObject_self)
     pkg = cr_PkgIterator_parse_next(self->pkg_iterator, &tmp_err);
     if (tmp_err) {
         cr_package_free(pkg);
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -938,7 +1010,7 @@ pkg_iterator_next_package(PyObject *PyObject_self)
     } else {
         // The package was not provided by user in c_newpkgcb,
         // create new python package object
-        py_pkg = Object_FromPackage(pkg, 1);
+        py_pkg = Object_FromPackage((PyObject *)self, pkg, 1);
     }
     Py_DECREF(keyFromPtr);
     return py_pkg;
@@ -969,18 +1041,22 @@ static struct PyMethodDef pkg_iterator_methods[] = {
 
 /* Object */
 
-PyTypeObject PkgIterator_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-        .tp_name = "createrepo_c.PkgIterator",
-    .tp_basicsize = sizeof(_PkgIteratorObject),
-    .tp_dealloc = (destructor) pkg_iterator_dealloc,
-    .tp_repr = 0, // (reprfunc) pkg_iterator_repr,
-    .tp_str = 0, //(reprfunc) pkg_iterator_str,
-    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_doc = pkg_iterator_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_iternext = pkg_iterator_next_package,
-    .tp_methods = pkg_iterator_methods,
-    .tp_init = (initproc) pkg_iterator_init,
-    .tp_new = pkg_iterator_new,
+static PyType_Slot PkgIterator_Type_slots[] = {
+    {Py_tp_traverse, pkg_iterator_traverse},
+    {Py_tp_clear, pkg_iterator_clear},
+    {Py_tp_dealloc, (destructor) pkg_iterator_dealloc},
+    {Py_tp_doc, (void *) pkg_iterator_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_iternext, pkg_iterator_next_package},
+    {Py_tp_methods, pkg_iterator_methods},
+    {Py_tp_init, (initproc) pkg_iterator_init},
+    {Py_tp_new, pkg_iterator_new},
+    {0, NULL}
+};
+
+PyType_Spec PkgIterator_Type_spec = {
+    .name = "createrepo_c.PkgIterator",
+    .basicsize = sizeof(_PkgIteratorObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = PkgIterator_Type_slots,
 };

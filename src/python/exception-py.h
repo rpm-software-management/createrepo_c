@@ -22,15 +22,14 @@
 
 #include "src/createrepo_c.h"
 
-extern PyObject *CrErr_Exception;
-
-int init_exceptions();
+PyObject *init_exceptions(void);
+void set_cr_error(PyObject *context, const char *message);
 
 /* Set exception by its return code (e.g., for CRE_IO, CRE_NOFILE, etc. will
  * be used a build-in python IOError exception) and free the GError.
  * @param err           GError **, must be !=  NULL
  * @param format        Prefix for the error message.
  */
-void nice_exception(GError **err, const char *format, ...);
+void nice_exception(PyObject *context, GError **err, const char *format, ...);
 
 #endif

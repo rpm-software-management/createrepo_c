@@ -29,7 +29,7 @@
 #include "contentstat-py.h"
 
 PyObject *
-py_compress_file_with_stat(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_compress_file_with_stat(PyObject *self, PyObject *args)
 {
     int type;
     char *src, *dst;
@@ -51,7 +51,7 @@ py_compress_file_with_stat(G_GNUC_UNUSED PyObject *self, PyObject *args)
 
     cr_compress_file_with_stat(src, dst, type, contentstat, NULL, FALSE, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 
@@ -59,7 +59,7 @@ py_compress_file_with_stat(G_GNUC_UNUSED PyObject *self, PyObject *args)
 }
 
 PyObject *
-py_decompress_file_with_stat(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_decompress_file_with_stat(PyObject *self, PyObject *args)
 {
     int type;
     char *src, *dst;
@@ -81,7 +81,7 @@ py_decompress_file_with_stat(G_GNUC_UNUSED PyObject *self, PyObject *args)
 
     cr_decompress_file_with_stat(src, dst, type, contentstat, &tmp_err);
     if (tmp_err) {
-        nice_exception(&tmp_err, NULL);
+        nice_exception((PyObject *)self, &tmp_err, NULL);
         return NULL;
     }
 

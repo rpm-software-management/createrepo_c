@@ -24,6 +24,7 @@
 #include "package-py.h"
 #include "exception-py.h"
 #include "typeconversion.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -35,7 +36,10 @@ typedef struct {
 cr_Package *
 Package_FromPyObject(PyObject *o)
 {
-    if (!PackageObject_Check(o)) {
+    int is_expected_type = PackageObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a createrepo_c.Package object.");
         return NULL;
     }
@@ -43,7 +47,7 @@ Package_FromPyObject(PyObject *o)
 }
 
 PyObject *
-Object_FromPackage(cr_Package *pkg, int free_on_destroy)
+Object_FromPackage(PyObject *context, cr_Package *pkg, int free_on_destroy)
 {
     PyObject *pypkg;
 
@@ -52,7 +56,10 @@ Object_FromPackage(cr_Package *pkg, int free_on_destroy)
         return NULL;
     }
 
-    pypkg = PyObject_CallObject((PyObject*)&Package_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    pypkg = PyObject_CallObject((PyObject *)state->Package_Type, NULL);
     if (!pypkg)
         return NULL;
     // XXX: Remove empty package in pypkg and replace it with pkg
@@ -68,7 +75,7 @@ PyObject *
 Object_FromPackage_WithParent(cr_Package *pkg, int free_on_destroy, PyObject *parent)
 {
     PyObject *pypkg;
-    pypkg = Object_FromPackage(pkg, free_on_destroy);
+    pypkg = Object_FromPackage(parent, pkg, free_on_destroy);
     if (pypkg) {
         ((_PackageObject *)pypkg)->parent = parent;
         Py_XINCREF(parent);
@@ -76,13 +83,27 @@ Object_FromPackage_WithParent(cr_Package *pkg, int free_on_destroy, PyObject *pa
     return pypkg;
 }
 
+int
+PackageObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
+    }
+    return PyObject_TypeCheck(o, state->Package_Type);
+}
+
 static int
 check_PackageStatus(const _PackageObject *self)
 {
     assert(self != NULL);
-    assert(PackageObject_Check(self));
     if (self->package == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c Package object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c Package object.");
         return -1;
     }
     return 0;
@@ -92,10 +113,10 @@ check_PackageStatus(const _PackageObject *self)
 
 static PyObject *
 package_new(PyTypeObject *type,
-            G_GNUC_UNUSED PyObject *args,
-            G_GNUC_UNUSED PyObject *kwds)
+            PyObject *args,
+            PyObject *kwds)
 {
-    _PackageObject *self = (_PackageObject *)type->tp_alloc(type, 0);
+    _PackageObject *self = (_PackageObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->package = NULL;
         self->free_on_destroy = 1;
@@ -126,23 +147,35 @@ package_init(_PackageObject *self, PyObject *args, PyObject *kwds)
 
     self->package = cr_package_new();
     if (self->package == NULL) {
-        PyErr_SetString(CrErr_Exception, "Package initialization failed");
+        set_cr_error((PyObject *)self, "Package initialization failed");
         return -1;
     }
+    return 0;
+}
+
+static int
+package_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    _PackageObject *self = (_PackageObject *)op;
+    Py_VISIT(Py_TYPE(op));
+    Py_VISIT(self->parent);
     return 0;
 }
 
 static void
 package_dealloc(_PackageObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->package && self->free_on_destroy)
         cr_package_free(self->package);
     if (self->parent) {
         Py_DECREF(self->parent);
         self->parent = NULL;
     }
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -221,7 +254,7 @@ copy_pkg(_PackageObject *self, G_GNUC_UNUSED void *nothing)
 {
     if (check_PackageStatus(self))
         return NULL;
-    return Object_FromPackage(cr_package_copy(self->package), 1);
+    return Object_FromPackage((PyObject *)self, cr_package_copy(self->package), 1);
 }
 
 static PyObject *
@@ -233,7 +266,7 @@ deepcopy_pkg(_PackageObject *self, PyObject *args)
         return NULL;
     if (check_PackageStatus(self))
         return NULL;
-    return Object_FromPackage(cr_package_copy(self->package), 1);
+    return Object_FromPackage((PyObject *)self, cr_package_copy(self->package), 1);
 }
 
 static struct PyMethodDef package_methods[] = {
@@ -641,18 +674,23 @@ static PyGetSetDef package_getsetters[] = {
 
 /* Object */
 
-PyTypeObject Package_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.Package",
-    .tp_basicsize = sizeof(_PackageObject),
-    .tp_dealloc = (destructor) package_dealloc,
-    .tp_repr = (reprfunc) package_repr,
-    .tp_str = (reprfunc) package_str,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = package_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = package_methods,
-    .tp_getset = package_getsetters,
-    .tp_init = (initproc) package_init,
-    .tp_new = package_new,
+static PyType_Slot Package_Type_slots[] = {
+    {Py_tp_traverse, package_traverse},
+    {Py_tp_dealloc, (destructor) package_dealloc},
+    {Py_tp_repr, (reprfunc) package_repr},
+    {Py_tp_str, (reprfunc) package_str},
+    {Py_tp_doc, (void *) package_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, package_methods},
+    {Py_tp_getset, package_getsetters},
+    {Py_tp_init, (initproc) package_init},
+    {Py_tp_new, package_new},
+    {0, NULL}
+};
+
+PyType_Spec Package_Type_spec = {
+    .name = "createrepo_c.Package",
+    .basicsize = sizeof(_PackageObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Package_Type_slots,
 };

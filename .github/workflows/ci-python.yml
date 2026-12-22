@@ -25,3 +25,42 @@ jobs:
 
       - name: Test
         run: pytest --verbose --color=yes tests/python/tests/
+
+  abi3-wheel:
+    name: ABI3 wheel (build ${{ matrix.build-python }}, test ${{ matrix.test-python }})
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build-python: '3.11'
+            test-python: '3.15'
+          - build-python: '3.15'
+            test-python: '3.11'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install native dependencies
+        run: |
+          sudo dnf -y install dnf-plugins-core
+          sudo dnf -y builddep createrepo_c.spec
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+
+      - name: Build wheel
+        id: wheel
+        run: |
+          uv venv --python ${{ matrix.build-python }} /tmp/createrepo-build
+          uv pip install --python /tmp/createrepo-build/bin/python build abi3audit
+          /tmp/createrepo-build/bin/python -m build --wheel
+
+      - name: Install and test wheel
+        run: |
+          uv venv --python ${{ matrix.test-python }} /tmp/createrepo-test
+          uv pip install --python /tmp/createrepo-test/bin/python pytest dist/*.whl
+          /tmp/createrepo-test/bin/python -m pytest --verbose --color=yes tests/python/tests/
+
+      - name: Audit stable ABI
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        run: /tmp/createrepo-build/bin/python -m abi3audit --strict --report dist/*.whl

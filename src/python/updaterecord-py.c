@@ -28,6 +28,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -35,7 +36,7 @@ typedef struct {
 } _UpdateRecordObject;
 
 PyObject *
-Object_FromUpdateRecord(cr_UpdateRecord *rec)
+Object_FromUpdateRecord(PyObject *context, cr_UpdateRecord *rec)
 {
     PyObject *py_rec;
 
@@ -44,7 +45,10 @@ Object_FromUpdateRecord(cr_UpdateRecord *rec)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &UpdateRecord_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->UpdateRecord_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_updaterecord_free(((_UpdateRecordObject *)py_rec)->record);
@@ -56,20 +60,37 @@ Object_FromUpdateRecord(cr_UpdateRecord *rec)
 cr_UpdateRecord *
 UpdateRecord_FromPyObject(PyObject *o)
 {
-    if (!UpdateRecordObject_Check(o)) {
+    int is_expected_type = UpdateRecordObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a UpdateRecord object.");
         return NULL;
     }
     return ((_UpdateRecordObject *)o)->record;
 }
 
+int
+UpdateRecordObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
+    }
+    return PyObject_TypeCheck(o, state->UpdateRecord_Type);
+}
+
 static int
 check_UpdateRecordStatus(const _UpdateRecordObject *self)
 {
     assert(self != NULL);
-    assert(UpdateRecordObject_Check(self));
     if (self->record == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c UpdateRecord object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c UpdateRecord object.");
         return -1;
     }
     return 0;
@@ -79,10 +100,10 @@ check_UpdateRecordStatus(const _UpdateRecordObject *self)
 
 static PyObject *
 updaterecord_new(PyTypeObject *type,
-                 G_GNUC_UNUSED PyObject *args,
-                 G_GNUC_UNUSED PyObject *kwds)
+                 PyObject *args,
+                 PyObject *kwds)
 {
-    _UpdateRecordObject *self = (_UpdateRecordObject *)type->tp_alloc(type, 0);
+    _UpdateRecordObject *self = (_UpdateRecordObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->record = NULL;
     }
@@ -104,20 +125,30 @@ updaterecord_init(_UpdateRecordObject *self,
     /* Init */
     self->record = cr_updaterecord_new();
     if (self->record == NULL) {
-        PyErr_SetString(CrErr_Exception, "UpdateRecord initialization failed");
+        set_cr_error((PyObject *)self, "UpdateRecord initialization failed");
         return -1;
     }
 
     return 0;
 }
 
+static int
+updaterecord_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 updaterecord_dealloc(_UpdateRecordObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->record)
         cr_updaterecord_free(self->record);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -138,13 +169,18 @@ append_reference(_UpdateRecordObject *self, PyObject *args)
     PyObject *pkg;
     cr_UpdateReference *orig, *new;
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
     if (!PyArg_ParseTuple(args, "O!:append_reference",
-                          &UpdateReference_Type, &pkg))
+                          state->UpdateReference_Type, &pkg))
         return NULL;
     if (check_UpdateRecordStatus(self))
         return NULL;
 
     orig = UpdateReference_FromPyObject(pkg);
+    if (!orig && PyErr_Occurred())
+        return NULL;
     new = cr_updatereference_copy(orig);
     cr_updaterecord_append_reference(self->record, new);
     Py_RETURN_NONE;
@@ -160,13 +196,18 @@ append_collection(_UpdateRecordObject *self, PyObject *args)
     PyObject *pkg;
     cr_UpdateCollection *orig, *new;
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
     if (!PyArg_ParseTuple(args, "O!:append_collection",
-                          &UpdateCollection_Type, &pkg))
+                          state->UpdateCollection_Type, &pkg))
         return NULL;
     if (check_UpdateRecordStatus(self))
         return NULL;
 
     orig = UpdateCollection_FromPyObject(pkg);
+    if (!orig && PyErr_Occurred())
+        return NULL;
     new = cr_updatecollection_copy(orig);
     cr_updaterecord_append_collection(self->record, new);
     Py_RETURN_NONE;
@@ -182,7 +223,7 @@ copy_updaterecord(_UpdateRecordObject *self, G_GNUC_UNUSED void *nothing)
 {
     if (check_UpdateRecordStatus(self))
         return NULL;
-    return Object_FromUpdateRecord(cr_updaterecord_copy(self->record));
+    return Object_FromUpdateRecord((PyObject *)self, cr_updaterecord_copy(self->record));
 }
 
 static struct PyMethodDef updaterecord_methods[] = {
@@ -201,7 +242,7 @@ static struct PyMethodDef updaterecord_methods[] = {
  * @param       C object
  * @return      PyObject representation
  */
-typedef PyObject *(*ConversionFromFunc)(void *);
+typedef PyObject *(*ConversionFromFunc)(void *, PyObject *);
 
 /** Check an element from a list if has a valid format.
  * @param       a single list element
@@ -216,15 +257,15 @@ typedef int (*ConversionToCheckFunc)(PyObject *);
 typedef void *(*ConversionToFunc)(PyObject *, GStringChunk *);
 
 PyObject *
-PyObject_FromUpdateReference(cr_UpdateReference *ref)
+PyObject_FromUpdateReference(cr_UpdateReference *ref, PyObject *context)
 {
-    return Object_FromUpdateReference(cr_updatereference_copy(ref));
+    return Object_FromUpdateReference(context, cr_updatereference_copy(ref));
 }
 
 PyObject *
-PyObject_FromUpdateCollection(cr_UpdateCollection *col)
+PyObject_FromUpdateCollection(cr_UpdateCollection *col, PyObject *context)
 {
-    return Object_FromUpdateCollection(cr_updatecollection_copy(col));
+    return Object_FromUpdateCollection(context, cr_updatecollection_copy(col));
 }
 
 typedef struct {
@@ -297,7 +338,7 @@ get_datetime(_UpdateRecordObject *self, void *member_offset)
             } else {
                 char err[55];
                 snprintf(err, 55, "Unable to parse updateinfo record date: %s", str);
-                PyErr_SetString(CrErr_Exception, err);
+                set_cr_error((PyObject *)self, err);
                 return NULL;
             }
         }
@@ -332,7 +373,7 @@ get_list(_UpdateRecordObject *self, void *conv)
         return NULL;
 
     for (GSList *elem = glist; elem; elem = g_slist_next(elem)) {
-        PyObject *obj = convertor->f(elem->data);
+        PyObject *obj = convertor->f(elem->data, (PyObject *)self);
         if (!obj) continue;
         PyList_Append(list, obj);
         Py_DECREF(obj);
@@ -489,17 +530,22 @@ static PyGetSetDef updaterecord_getsetters[] = {
 
 /* Object */
 
-PyTypeObject UpdateRecord_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "createrepo_c.UpdateRecord",
-    .tp_basicsize = sizeof(_UpdateRecordObject),
-    .tp_dealloc = (destructor) updaterecord_dealloc,
-    .tp_repr = (reprfunc) updaterecord_repr,
-    .tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc = updaterecord_init__doc__,
-    .tp_iter = PyObject_SelfIter,
-    .tp_methods = updaterecord_methods,
-    .tp_getset = updaterecord_getsetters,
-    .tp_init = (initproc) updaterecord_init,
-    .tp_new = updaterecord_new,
+static PyType_Slot UpdateRecord_Type_slots[] = {
+    {Py_tp_traverse, updaterecord_traverse},
+    {Py_tp_dealloc, (destructor) updaterecord_dealloc},
+    {Py_tp_repr, (reprfunc) updaterecord_repr},
+    {Py_tp_doc, (void *) updaterecord_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, updaterecord_methods},
+    {Py_tp_getset, updaterecord_getsetters},
+    {Py_tp_init, (initproc) updaterecord_init},
+    {Py_tp_new, updaterecord_new},
+    {0, NULL}
+};
+
+PyType_Spec UpdateRecord_Type_spec = {
+    .name = "createrepo_c.UpdateRecord",
+    .basicsize = sizeof(_UpdateRecordObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = UpdateRecord_Type_slots,
 };

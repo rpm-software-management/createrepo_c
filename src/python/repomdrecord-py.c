@@ -25,6 +25,7 @@
 #include "exception-py.h"
 #include "typeconversion.h"
 #include "contentstat-py.h"
+#include "modulestate.h"
 
 typedef struct {
     PyObject_HEAD
@@ -32,7 +33,7 @@ typedef struct {
 } _RepomdRecordObject;
 
 PyObject *
-Object_FromRepomdRecord(cr_RepomdRecord *rec)
+Object_FromRepomdRecord(PyObject *context, cr_RepomdRecord *rec)
 {
     PyObject *py_rec;
 
@@ -41,7 +42,10 @@ Object_FromRepomdRecord(cr_RepomdRecord *rec)
         return NULL;
     }
 
-    py_rec = PyObject_CallObject((PyObject *) &RepomdRecord_Type, NULL);
+    cr_module_state *state = get_cr_module_state_from_context(context);
+    if (!state)
+        return NULL;
+    py_rec = PyObject_CallObject((PyObject *)state->RepomdRecord_Type, NULL);
     if (!py_rec)
         return NULL;
     cr_repomd_record_free(((_RepomdRecordObject *)py_rec)->record);
@@ -53,20 +57,37 @@ Object_FromRepomdRecord(cr_RepomdRecord *rec)
 cr_RepomdRecord *
 RepomdRecord_FromPyObject(PyObject *o)
 {
-    if (!RepomdRecordObject_Check(o)) {
+    int is_expected_type = RepomdRecordObject_Check(o);
+    if (is_expected_type < 0)
+        return NULL;
+    if (!is_expected_type) {
         PyErr_SetString(PyExc_TypeError, "Expected a RepomdRecord object.");
         return NULL;
     }
     return ((_RepomdRecordObject *)o)->record;
 }
 
+int
+RepomdRecordObject_Check(PyObject *o)
+{
+    cr_module_state *state = get_cr_module_state_from_object(o);
+    if (!state) {
+        /* TypeError signals no matching extension type; propagate other errors. */
+        if (PyErr_ExceptionMatches(PyExc_TypeError)) {
+            PyErr_Clear();
+            return 0;
+        }
+        return -1;
+    }
+    return PyObject_TypeCheck(o, state->RepomdRecord_Type);
+}
+
 static int
 check_RepomdRecordStatus(const _RepomdRecordObject *self)
 {
     assert(self != NULL);
-    assert(RepomdRecordObject_Check(self));
     if (self->record == NULL) {
-        PyErr_SetString(CrErr_Exception, "Improper createrepo_c RepomdRecord object.");
+        set_cr_error((PyObject *)self, "Improper createrepo_c RepomdRecord object.");
         return -1;
     }
     return 0;
@@ -76,10 +97,10 @@ check_RepomdRecordStatus(const _RepomdRecordObject *self)
 
 static PyObject *
 repomdrecord_new(PyTypeObject *type,
-                 G_GNUC_UNUSED PyObject *args,
-                 G_GNUC_UNUSED PyObject *kwds)
+                 PyObject *args,
+                 PyObject *kwds)
 {
-    _RepomdRecordObject *self = (_RepomdRecordObject *)type->tp_alloc(type, 0);
+    _RepomdRecordObject *self = (_RepomdRecordObject *)PyType_GenericNew(type, args, kwds);
     if (self) {
         self->record = NULL;
     }
@@ -108,20 +129,30 @@ repomdrecord_init(_RepomdRecordObject *self,
     /* Init */
     self->record = cr_repomd_record_new(type, path);
     if (self->record == NULL) {
-        PyErr_SetString(CrErr_Exception, "RepomdRecord initialization failed");
+        set_cr_error((PyObject *)self, "RepomdRecord initialization failed");
         return -1;
     }
 
     return 0;
 }
 
+static int
+repomdrecord_traverse(PyObject *op, visitproc visit, void *arg)
+{
+    Py_VISIT(Py_TYPE(op));
+    return 0;
+}
+
 static void
 repomdrecord_dealloc(_RepomdRecordObject *self)
 {
+    PyObject_GC_UnTrack(self);
     if (self->record)
         cr_repomd_record_free(self->record);
-    freefunc free_func = PyType_GetSlot(Py_TYPE(self), Py_tp_free);
+    PyTypeObject *tp = Py_TYPE((PyObject *)self);
+    freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
     free_func(self);
+    Py_DECREF(tp);
 }
 
 static PyObject *
@@ -145,7 +176,7 @@ copy_repomdrecord(_RepomdRecordObject *self, G_GNUC_UNUSED void *nothing)
 {
     if (check_RepomdRecordStatus(self))
         return NULL;
-    return Object_FromRepomdRecord(cr_repomd_record_copy(self->record));
+    return Object_FromRepomdRecord((PyObject *)self, cr_repomd_record_copy(self->record));
 }
 
 PyDoc_STRVAR(fill__doc__,
@@ -166,7 +197,7 @@ fill(_RepomdRecordObject *self, PyObject *args)
 
     cr_repomd_record_fill(self->record, checksum_type, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -188,8 +219,11 @@ compress_and_fill(_RepomdRecordObject *self, PyObject *args)
     gchar *zck_dict_dir = NULL;
     GError *err = NULL;
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
     if (!PyArg_ParseTuple(args, "O!ii|s:compress_and_fill",
-                          &RepomdRecord_Type,
+                          state->RepomdRecord_Type,
                           &compressed_repomdrecord,
                           &checksum_type,
                           &compression_type,
@@ -199,14 +233,17 @@ compress_and_fill(_RepomdRecordObject *self, PyObject *args)
     if (check_RepomdRecordStatus(self))
         return NULL;
 
+    cr_RepomdRecord *record = RepomdRecord_FromPyObject(compressed_repomdrecord);
+    if (!record && PyErr_Occurred())
+        return NULL;
     cr_repomd_record_compress_and_fill(self->record,
-                                       RepomdRecord_FromPyObject(compressed_repomdrecord),
+                                       record,
                                        checksum_type,
                                        compression_type,
                                        zck_dict_dir,
                                        &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -224,7 +261,7 @@ rename_file(_RepomdRecordObject *self, G_GNUC_UNUSED void *nothing)
 
     cr_repomd_record_rename_file(self->record, &err);
     if (err) {
-        nice_exception(&err, NULL);
+        nice_exception((PyObject *)self, &err, NULL);
         return NULL;
     }
 
@@ -266,16 +303,21 @@ load_contentstat(_RepomdRecordObject *self, PyObject *args)
 {
     PyObject *contentstat;
 
+    cr_module_state *state = get_cr_module_state_from_object((PyObject *)self);
+    if (!state)
+        return NULL;
     if (!PyArg_ParseTuple(args, "O!:load_contentstat",
-                          &ContentStat_Type,
+                          state->ContentStat_Type,
                           &contentstat))
         return NULL;
 
     if (check_RepomdRecordStatus(self))
         return NULL;
 
-    cr_repomd_record_load_contentstat(self->record,
-                                      ContentStat_FromPyObject(contentstat));
+    cr_ContentStat *stat = ContentStat_FromPyObject(contentstat);
+    if (!stat && PyErr_Occurred())
+        return NULL;
+    cr_repomd_record_load_contentstat(self->record, stat);
     Py_RETURN_NONE;
 }
 
@@ -421,17 +463,22 @@ static PyGetSetDef repomdrecord_getsetters[] = {
 
 /* Object */
 
-PyTypeObject RepomdRecord_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name =  "createrepo_c.RepomdRecord",
-    .tp_basicsize =  sizeof(_RepomdRecordObject),
-    .tp_dealloc =  (destructor) repomdrecord_dealloc,
-    .tp_repr =  (reprfunc) repomdrecord_repr,
-    .tp_flags =  Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,
-    .tp_doc =  repomdrecord_init__doc__,
-    .tp_iter =  PyObject_SelfIter,
-    .tp_methods =  repomdrecord_methods,
-    .tp_getset =  repomdrecord_getsetters,
-    .tp_init =  (initproc) repomdrecord_init,
-    .tp_new =  repomdrecord_new,
+static PyType_Slot RepomdRecord_Type_slots[] = {
+    {Py_tp_traverse, repomdrecord_traverse},
+    {Py_tp_dealloc, (destructor) repomdrecord_dealloc},
+    {Py_tp_repr, (reprfunc) repomdrecord_repr},
+    {Py_tp_doc, (void *) repomdrecord_init__doc__},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_methods, repomdrecord_methods},
+    {Py_tp_getset, repomdrecord_getsetters},
+    {Py_tp_init, (initproc) repomdrecord_init},
+    {Py_tp_new, repomdrecord_new},
+    {0, NULL}
+};
+
+PyType_Spec RepomdRecord_Type_spec = {
+    .name = "createrepo_c.RepomdRecord",
+    .basicsize = sizeof(_RepomdRecordObject),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = RepomdRecord_Type_slots,
 };

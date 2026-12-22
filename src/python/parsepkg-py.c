@@ -29,7 +29,7 @@
 #include "exception-py.h"
 
 PyObject *
-py_package_from_rpm(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_package_from_rpm(PyObject *self, PyObject *args)
 {
     PyObject *ret;
     cr_Package *pkg;
@@ -59,16 +59,16 @@ py_package_from_rpm(G_GNUC_UNUSED PyObject *self, PyObject *args)
 
     if (tmp_err) {
         cr_package_free(pkg);
-        nice_exception(&tmp_err, "Cannot load %s: ", filename);
+        nice_exception((PyObject *)self, &tmp_err, "Cannot load %s: ", filename);
         return NULL;
     }
 
-    ret = Object_FromPackage(pkg, 1);
+    ret = Object_FromPackage(self, pkg, 1);
     return ret;
 }
 
 PyObject *
-py_xml_from_rpm(G_GNUC_UNUSED PyObject *self, PyObject *args)
+py_xml_from_rpm(PyObject *self, PyObject *args)
 {
     PyObject *tuple;
     int checksum_type, changelog_limit;
@@ -96,7 +96,7 @@ py_xml_from_rpm(G_GNUC_UNUSED PyObject *self, PyObject *args)
                                   location_base, changelog_limit, NULL, &tmp_err);
     }
     if (tmp_err) {
-        nice_exception(&tmp_err, "Cannot load %s: ", filename);
+        nice_exception((PyObject *)self, &tmp_err, "Cannot load %s: ", filename);
         return NULL;
     }
 

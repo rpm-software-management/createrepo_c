@@ -18,6 +18,7 @@
  */
 
 #include <glib.h>
+#include <rpm/rpmlib.h>
 #include <string.h>
 #include <rpm/header.h>
 #include "fixtures.h"
@@ -94,6 +95,48 @@ test_parsepkg_header_replaces_control_chars_in_user_text(void)
     g_free(xml.filelists_ext);
     g_free(xml.other);
     cr_xml_dump_cleanup();
+
+    cr_package_free(pkg);
+    headerFree(hdr);
+}
+
+static void
+test_parsepkg_header_deduplicates_non_adjacent_requires(void)
+{
+    Header hdr = headerNew();
+    const char *require_names[] = {
+        "/bin/sh",
+        "/bin/sh",
+        "/bin/sh",
+        "libc.so.6(GLIBC_2.3.4)",
+        "libc.so.6(GLIBC_2.4)",
+    };
+    const char *require_versions[] = {"", "", "", "", ""};
+    uint32_t require_flags[] = {0, RPMSENSE_SCRIPT_PRE, 0, 0, 0};
+
+    g_assert_true(headerPutString(hdr, RPMTAG_NAME, "test-package"));
+    g_assert_true(headerPutString(hdr, RPMTAG_VERSION, "1"));
+    g_assert_true(headerPutString(hdr, RPMTAG_RELEASE, "1"));
+    g_assert_true(headerPutString(hdr, RPMTAG_ARCH, "noarch"));
+    g_assert_true(headerPutStringArray(hdr, RPMTAG_REQUIRENAME, require_names,
+                                       G_N_ELEMENTS(require_names)));
+    g_assert_true(headerPutUint32(hdr, RPMTAG_REQUIREFLAGS, require_flags,
+                                  G_N_ELEMENTS(require_flags)));
+    g_assert_true(headerPutStringArray(hdr, RPMTAG_REQUIREVERSION, require_versions,
+                                       G_N_ELEMENTS(require_versions)));
+
+    cr_Package *pkg = cr_package_from_header(hdr, -1, CR_HDRR_NONE, NULL);
+    g_assert_nonnull(pkg);
+    g_assert_cmpuint(g_slist_length(pkg->requires), ==, 3);
+
+    cr_Dependency *dependency = pkg->requires->data;
+    g_assert_cmpstr(dependency->name, ==, "/bin/sh");
+    g_assert_cmpint(dependency->pre, ==, 0);
+    dependency = pkg->requires->next->data;
+    g_assert_cmpstr(dependency->name, ==, "/bin/sh");
+    g_assert_cmpint(dependency->pre, ==, 1);
+    dependency = pkg->requires->next->next->data;
+    g_assert_cmpstr(dependency->name, ==, "libc.so.6(GLIBC_2.4)");
 
     cr_package_free(pkg);
     headerFree(hdr);
@@ -247,6 +290,8 @@ main(int argc, char *argv[])
                     test_parsepkg_header_replaces_control_chars_in_user_text);
     g_test_add_func("/parsepkg/header_rejects_control_chars_in_dependencies",
                     test_parsepkg_header_rejects_control_chars_in_dependencies);
+    g_test_add_func("/parsepkg/header_deduplicates_non_adjacent_requires",
+                    test_parsepkg_header_deduplicates_non_adjacent_requires);
     static const HeaderStringField fields[] = {
         {RPMTAG_NAME, "name"},
         {RPMTAG_VERSION, "version"},

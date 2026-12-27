@@ -394,24 +394,17 @@ cr_package_from_header(Header hdr,
 
     rpmtd fileversions = rpmtdNew();
 
-    // Struct used as value in ap_hashtable
-    struct ap_value_struct {
-        const char *flags;
-        const char *version;
-        int pre;
-    };
-
     // Hastable with filenames from provided
     GHashTable *provided_hashtable = g_hash_table_new_full(g_str_hash,
                                                            g_str_equal,
                                                            g_free,
                                                            NULL);
 
-    // Hashtable with already processed files from requires
+    // Set with already processed requires, by name, flags, version and pre
     GHashTable *ap_hashtable = g_hash_table_new_full(g_str_hash,
                                                      g_str_equal,
-                                                     NULL,
-                                                     free);
+                                                     g_free,
+                                                     NULL);
 
     for (int deptype=0; dep_items[deptype].type != DEP_SENTINEL; deptype++) {
         if (headerGet(hdr, dep_items[deptype].nametag, filenames, flags) &&
@@ -437,6 +430,7 @@ cr_package_from_header(Header hdr,
                 const char *full_version = rpmtdGetString(fileversions);
 
                 _cleanup_free_ char *depnfv = NULL;  // Dep NameFlagsVersion
+                _cleanup_free_ char *key = NULL;
                 depnfv = g_strconcat(filename,
                                      flags ? flags : "",
                                      full_version ? full_version : "",
@@ -472,15 +466,10 @@ cr_package_from_header(Header hdr,
                     }
 
                     // Skip duplicate files
-                    gpointer value;
-                    if (g_hash_table_lookup_extended(ap_hashtable, filename, NULL, &value)) {
-                        struct ap_value_struct *ap_value = value;
-                        if (!g_strcmp0(ap_value->flags, flags) &&
-                            !strcmp(ap_value->version, (full_version ? full_version : "")) &&
-                            (ap_value->pre == pre))
-                        {
-                            continue;
-                        }
+                    key = g_strdup_printf("%s\n%s\n%s\n%d", filename, flags ? flags : "",
+                                          full_version ? full_version : "", pre);
+                    if (g_hash_table_contains(ap_hashtable, key)) {
+                        continue;
                     }
                 }
 
@@ -547,12 +536,8 @@ cr_package_from_header(Header hdr,
 
                         pkg->requires = g_slist_prepend(pkg->requires, dependency);
 
-                        // Add file into ap_hashtable
-                        struct ap_value_struct *value = malloc(sizeof(struct ap_value_struct));
-                        value->flags = flags;
-                        value->version = full_version;
-                        value->pre = dependency->pre;
-                        g_hash_table_replace(ap_hashtable, dependency->name, value);
+                        // Add requires into ap_hashtable
+                        g_hash_table_add(ap_hashtable, g_steal_pointer(&key));
                         break; //case REQUIRES end
                     case DEP_SUGGESTS:
                         pkg->suggests = g_slist_prepend(pkg->suggests, dependency);
